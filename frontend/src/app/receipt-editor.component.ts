@@ -11,7 +11,7 @@ import { TagModule } from 'primeng/tag';
 import { finalize, of, switchMap } from 'rxjs';
 import { ApiService } from './api.service';
 import { DiscountMode, Group, Receipt, ReceiptDiscountMode, ReceiptItem, ReceiptUpdate, ShareMode } from './models';
-import { allocateRemaining, equalShares, formatMoney, moneyInput, parseMoney, parsePercent, percentInput } from './money';
+import { allocateRemaining, equalShares, formatMoney, moneyInput, normalizeDecimal, parseMoney, parsePercent, percentInput } from './money';
 
 interface EditableShare { memberId: string; value: string; locked: boolean }
 interface EditableItem { description: string; amount: string; mode: ShareMode; discount: string; discountMode: DiscountMode; shares: EditableShare[] }
@@ -228,8 +228,15 @@ export class ReceiptEditorComponent implements OnChanges, OnDestroy {
 
   recalculateTotal(): void {
     if (this.isReadOnly || this.busy) return;
+    this.normalizeMoneyFields();
     const expected = this.summaryExpected;
     if (expected !== null && expected >= 0) this.total = moneyInput(expected);
+  }
+
+  private normalizeMoneyFields(): void {
+    for (const field of ['subtotal', 'wholeDiscount', 'tax', 'tip', 'total'] as const) {
+      if (parseMoney(this[field]) !== null) this[field] = normalizeDecimal(this[field]);
+    }
   }
 
   isIncluded(item: EditableItem, memberId: string): boolean {
@@ -251,8 +258,10 @@ export class ReceiptEditorComponent implements OnChanges, OnDestroy {
     if (!current) return;
     current.value = value;
     if ((item.mode === 'PERCENT' ? parsePercent(value) : parseMoney(value)) === null) return;
+    const normalized = normalizeDecimal(value);
+    current.value = normalized;
     current.locked = true;
-    this.rebalanceShares(item, { memberId, value });
+    this.rebalanceShares(item, { memberId, value: normalized });
   }
 
   /** Returns one person's share to the auto pool so they absorb the remainder again. */
@@ -288,6 +297,8 @@ export class ReceiptEditorComponent implements OnChanges, OnDestroy {
   }
 
   onItemPricingChange(item: EditableItem): void {
+    if (parseMoney(item.amount) !== null) item.amount = normalizeDecimal(item.amount);
+    if (parseMoney(item.discount) !== null) item.discount = normalizeDecimal(item.discount);
     this.recalculateTotals();
     if (this.isReadOnly || this.busy) return;
     this.rebalanceShares(item);
@@ -332,8 +343,10 @@ export class ReceiptEditorComponent implements OnChanges, OnDestroy {
     const current = this.discountShareFor(memberId);
     current.value = value;
     if (parseMoney(value) === null) return;
+    const normalized = normalizeDecimal(value);
+    current.value = normalized;
     current.locked = true;
-    this.rebalanceDiscountShares({ memberId, value });
+    this.rebalanceDiscountShares({ memberId, value: normalized });
   }
 
   unlockDiscountShare(memberId: string): void {

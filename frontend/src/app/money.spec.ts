@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { allocateRemaining, equalShares, moneyInput, parseMoney, parsePercent, percentInput } from './money';
+import { allocateRemaining, equalShares, moneyInput, normalizeDecimal, parseMoney, parsePercent, percentInput } from './money';
 
 test('money inputs convert to integer cents without rounding errors', () => {
   assert.equal(parseMoney('0'), 0);
@@ -21,6 +21,19 @@ test('percent inputs convert to basis points within 0–100%', () => {
   for (const invalid of ['100.01', '-1', '1.234', '50e0', '']) {
     assert.equal(parsePercent(invalid), null, `${invalid} must not be accepted`);
   }
+});
+
+test('mobile commas are accepted as decimal separators and normalized to dots', () => {
+  assert.equal(parseMoney('12,3'), 1230);
+  assert.equal(parseMoney('12,34'), 1234);
+  assert.equal(parseMoney('0,01'), 1);
+  assert.equal(parseMoney('1,2.3'), null);
+  assert.equal(parseMoney('1..2'), null);
+  assert.equal(parsePercent('33,33%'), 3333);
+  assert.equal(parsePercent('50,5'), 5050);
+  assert.equal(parsePercent('1,2,3'), null);
+  assert.equal(normalizeDecimal('12,34'), '12.34');
+  assert.equal(normalizeDecimal('12.34'), '12.34');
 });
 
 test('equal amount splits allocate every cent once', () => {

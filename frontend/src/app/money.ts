@@ -1,8 +1,13 @@
 import { Member, ReceiptItem, ShareMode } from './models';
 
+/** iOS decimal keypads only offer a comma; treat it as an alias for the dot. */
+export function normalizeDecimal(value: string): string {
+  return value.replace(/,/g, '.');
+}
+
 /** Never use binary floating-point arithmetic for stored money. */
 export function parseMoney(value: string): number | null {
-  const normalized = value.trim().replace(/^\$/, '');
+  const normalized = normalizeDecimal(value.trim()).replace(/^\$/, '');
   if (!/^\d+(?:\.\d{1,2})?$/.test(normalized)) return null;
   const [whole, fraction = ''] = normalized.split('.');
   const cents = Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
@@ -23,7 +28,7 @@ export function formatMoney(cents: number, currency: string): string {
 
 /** Enter percentages with up to two decimal places; the API takes integer basis points. */
 export function parsePercent(value: string): number | null {
-  const normalized = value.trim().replace(/%$/, '').trim();
+  const normalized = normalizeDecimal(value.trim()).replace(/%$/, '').trim();
   if (!/^\d+(?:\.\d{1,2})?$/.test(normalized)) return null;
   const [whole, fraction = ''] = normalized.split('.');
   const basisPoints = Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
