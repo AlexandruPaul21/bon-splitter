@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { equalShares, moneyInput, parseMoney, parsePercent, percentInput } from './money';
+import { allocateRemaining, equalShares, moneyInput, parseMoney, parsePercent, percentInput } from './money';
 
 test('money inputs convert to integer cents without rounding errors', () => {
   assert.equal(parseMoney('0'), 0);
@@ -34,4 +34,38 @@ test('equal percentage splits allocate all 10000 basis points', () => {
   const shares = equalShares(['a', 'b', 'c'], 999, 'PERCENT');
   assert.deepEqual(shares.map(share => share.value), [3334, 3333, 3333]);
   assert.equal(shares.reduce((sum, share) => sum + share.value, 0), 10000);
+});
+
+test('remaining amount flows to the unlocked members', () => {
+  assert.deepEqual(allocateRemaining(['a', 'b', 'c'], new Map([['a', 500]]), 1000), [
+    { memberId: 'a', value: 500 }, { memberId: 'b', value: 250 }, { memberId: 'c', value: 250 }
+  ]);
+  assert.deepEqual(allocateRemaining(['a', 'b', 'c'], new Map([['a', 500], ['b', 300]]), 1000), [
+    { memberId: 'a', value: 500 }, { memberId: 'b', value: 300 }, { memberId: 'c', value: 200 }
+  ]);
+});
+
+test('remaining splits stay cent-exact and keep locked values untouched', () => {
+  const shares = allocateRemaining(['a', 'b', 'c'], new Map([['a', 333]]), 1000);
+  assert.deepEqual(shares.map(share => share.value), [333, 334, 333]);
+  assert.equal(shares.reduce((sum, share) => sum + share.value, 0), 1000);
+  assert.deepEqual(allocateRemaining(['a', 'b'], new Map([['a', 400], ['b', 600]]), 1000), [
+    { memberId: 'a', value: 400 }, { memberId: 'b', value: 600 }
+  ]);
+  assert.deepEqual(allocateRemaining(['a', 'b'], new Map(), 101), [
+    { memberId: 'a', value: 51 }, { memberId: 'b', value: 50 }
+  ]);
+  assert.deepEqual(allocateRemaining([], new Map([['a', 100]]), 100), []);
+});
+
+test('over-allocating drives the unlocked members to zero instead of going negative', () => {
+  const shares = allocateRemaining(['a', 'b', 'c'], new Map([['a', 700], ['b', 500]]), 1000);
+  assert.deepEqual(shares.map(share => share.value), [700, 500, 0]);
+});
+
+test('remaining percent splits allocate all 10000 basis points around the locked ones', () => {
+  const shares = allocateRemaining(['a', 'b', 'c'], new Map([['a', 5000]]), 10000);
+  assert.deepEqual(shares.map(share => share.value), [5000, 2500, 2500]);
+  const thirds = allocateRemaining(['a', 'b', 'c'], new Map([['a', 3334]]), 10000);
+  assert.equal(thirds.reduce((sum, share) => sum + share.value, 0), 10000);
 });

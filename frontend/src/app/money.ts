@@ -43,6 +43,18 @@ export function equalShares(memberIds: string[], amount: number, mode: ShareMode
   return memberIds.map((memberId, index) => ({ memberId, value: each + (index < extra ? 1 : 0) }));
 }
 
+/** Keeps the manually entered (locked) values untouched and distributes everything that is
+ * left of the total equally among the members that are not locked. When the locked values
+ * already overshoot the total, the unlocked members receive 0 and the mismatch is surfaced
+ * by the caller's validation instead of silently clamping the locked values. */
+export function allocateRemaining(memberIds: string[], lockedValues: Map<string, number>, total: number): ReceiptItem['shares'] {
+  if (memberIds.length === 0) return [];
+  const lockedSum = memberIds.reduce((sum, memberId) => sum + (lockedValues.get(memberId) ?? 0), 0);
+  const unlocked = memberIds.filter(memberId => !lockedValues.has(memberId));
+  const remaining = new Map(equalShares(unlocked, Math.max(total - lockedSum, 0), 'AMOUNT').map(share => [share.memberId, share.value]));
+  return memberIds.map(memberId => ({ memberId, value: lockedValues.get(memberId) ?? remaining.get(memberId) ?? 0 }));
+}
+
 export function memberName(members: Member[], id: string | null | undefined): string {
   return members.find(member => member.id === id)?.name ?? 'Unknown member';
 }

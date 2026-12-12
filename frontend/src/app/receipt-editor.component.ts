@@ -11,9 +11,9 @@ import { TagModule } from 'primeng/tag';
 import { finalize, of, switchMap } from 'rxjs';
 import { ApiService } from './api.service';
 import { DiscountMode, Group, Receipt, ReceiptDiscountMode, ReceiptItem, ReceiptUpdate, ShareMode } from './models';
-import { equalShares, formatMoney, moneyInput, parseMoney, parsePercent, percentInput } from './money';
+import { allocateRemaining, equalShares, formatMoney, moneyInput, parseMoney, parsePercent, percentInput } from './money';
 
-interface EditableShare { memberId: string; value: string }
+interface EditableShare { memberId: string; value: string; locked: boolean }
 interface EditableItem { description: string; amount: string; mode: ShareMode; discount: string; discountMode: DiscountMode; shares: EditableShare[] }
 
 @Component({
@@ -79,7 +79,7 @@ export class ReceiptEditorComponent implements OnChanges, OnDestroy {
     this.wholeDiscount = moneyInput(this.receipt.wholeDiscount);
     this.discountMode = this.receipt.discountMode ?? 'MANUAL';
     this.discountShares = (this.receipt.discountShares ?? []).map(share => ({
-      memberId: share.memberId, value: moneyInput(share.value)
+      memberId: share.memberId, value: moneyInput(share.value), locked: false
     }));
     this.tax = moneyInput(this.receipt.tax);
     this.tip = moneyInput(this.receipt.tip);
@@ -92,7 +92,8 @@ export class ReceiptEditorComponent implements OnChanges, OnDestroy {
       discountMode: item.discountMode ?? 'PRICE',
       shares: item.shares.map(share => ({
         memberId: share.memberId,
-        value: item.mode === 'PERCENT' ? percentInput(share.value) : moneyInput(share.value)
+        value: item.mode === 'PERCENT' ? percentInput(share.value) : moneyInput(share.value),
+        locked: false
       }))
     }));
     this.ensureDiscountShares();
@@ -209,7 +210,7 @@ export class ReceiptEditorComponent implements OnChanges, OnDestroy {
     if (this.isReadOnly || this.busy) return;
     const shares = equalShares(this.group.members.map(member => member.id), 0, 'AMOUNT');
     this.items.push({ description: '', amount: '0.00', mode: 'AMOUNT', discount: '0.00', discountMode: 'PRICE', shares: shares.map(share => ({
-      memberId: share.memberId, value: moneyInput(share.value)
+      memberId: share.memberId, value: moneyInput(share.value), locked: false
     })) });
   }
 
@@ -238,8 +239,29 @@ export class ReceiptEditorComponent implements OnChanges, OnDestroy {
   toggleMember(item: EditableItem, memberId: string): void {
     if (this.isReadOnly || this.busy) return;
     const included = this.isIncluded(item, memberId);
-    item.shares = included ? item.shares.filter(share => share.memberId !== memberId) : [...item.shares, { memberId, value: '0.00' }];
-    this.splitEqually(item);
+    item.shares = included ? item.shares.filter(share => share.memberId !== memberId) : [...item.shares, { memberId, value: '0.00', locked: false }];
+    this.rebalanceShares(item);
+  }
+
+  /** Edits a share by hand: the person becomes fixed and everything left over is
+   * redistributed among the people who are still auto-assigned. */
+  updateShareValue(item: EditableItem, memberId: string, value: string): void {
+    if (this.isReadOnly || this.busy) return;
+    const current = this.share(item, memberId);
+    if (!current) return;
+    current.value = value;
+    if ((item.mode === 'PERCENT' ? parsePercent(value) : parseMoney(value)) === null) return;
+    current.locked = true;
+    this.rebalanceShares(item, { memberId, value });
+  }
+
+  /** Returns one person's share to the auto pool so they absorb the remainder again. */
+  unlockShare(item: EditableItem, memberId: string): void {
+    if (this.isReadOnly || this.busy) return;
+    const current = this.share(item, memberId);
+    if (!current?.locked) return;
+    current.locked = false;
+    this.rebalanceShares(item);
   }
 
   changeMode(item: EditableItem, mode: ShareMode): void {
@@ -248,19 +270,44 @@ export class ReceiptEditorComponent implements OnChanges, OnDestroy {
     this.splitEqually(item);
   }
 
+  /** Resets every share to the auto pool and splits the price equally again. */
   splitEqually(item: EditableItem): void {
     if (this.isReadOnly || this.busy) return;
     const ids = this.group.members.filter(member => this.isIncluded(item, member.id)).map(member => member.id);
     item.shares = equalShares(ids, this.splitPrice(item), item.mode).map(share => ({
       memberId: share.memberId,
-      value: item.mode === 'PERCENT' ? percentInput(share.value) : moneyInput(share.value)
+      value: item.mode === 'PERCENT' ? percentInput(share.value) : moneyInput(share.value),
+      locked: false
     }));
   }
 
   setItemDiscountMode(item: EditableItem, mode: DiscountMode): void {
     if (this.isReadOnly || this.busy || item.discountMode === mode) return;
     item.discountMode = mode;
-    this.splitEqually(item);
+    this.rebalanceShares(item);
+  }
+
+  onItemPricingChange(item: EditableItem): void {
+    this.recalculateTotals();
+    if (this.isReadOnly || this.busy) return;
+    this.rebalanceShares(item);
+  }
+
+  /** Keeps fixed shares as typed and distributes what is left of the price among the auto ones.
+   * `keep` preserves the raw text of the input being typed so rebalancing never rewrites it. */
+  private rebalanceShares(item: EditableItem, keep?: { memberId: string; value: string }): void {
+    const ids = this.group.members.filter(member => this.isIncluded(item, member.id)).map(member => member.id);
+    const lockedValues = new Map<string, number>();
+    for (const share of item.shares) {
+      if (!share.locked) continue;
+      const value = item.mode === 'PERCENT' ? parsePercent(share.value) : parseMoney(share.value);
+      if (value !== null) lockedValues.set(share.memberId, value);
+    }
+    item.shares = allocateRemaining(ids, lockedValues, item.mode === 'PERCENT' ? 10000 : this.splitPrice(item)).map(share => ({
+      memberId: share.memberId,
+      locked: lockedValues.has(share.memberId),
+      value: share.memberId === keep?.memberId ? keep.value : (item.mode === 'PERCENT' ? percentInput(share.value) : moneyInput(share.value))
+    }));
   }
 
   share(item: EditableItem, memberId: string): EditableShare | undefined {
@@ -273,10 +320,42 @@ export class ReceiptEditorComponent implements OnChanges, OnDestroy {
 
   discountShareFor(memberId: string): EditableShare {
     return this.discountShare(memberId) ?? (() => {
-      const created: EditableShare = { memberId, value: '0.00' };
+      const created: EditableShare = { memberId, value: '0.00', locked: false };
       this.discountShares = [...this.discountShares, created];
       return created;
     })();
+  }
+
+  /** Same fixed/auto semantics as the item shares, for the whole-receipt discount split. */
+  updateDiscountShareValue(memberId: string, value: string): void {
+    if (this.isReadOnly || this.busy) return;
+    const current = this.discountShareFor(memberId);
+    current.value = value;
+    if (parseMoney(value) === null) return;
+    current.locked = true;
+    this.rebalanceDiscountShares({ memberId, value });
+  }
+
+  unlockDiscountShare(memberId: string): void {
+    if (this.isReadOnly || this.busy) return;
+    const current = this.discountShare(memberId);
+    if (!current?.locked) return;
+    current.locked = false;
+    this.rebalanceDiscountShares();
+  }
+
+  private rebalanceDiscountShares(keep?: { memberId: string; value: string }): void {
+    const lockedValues = new Map<string, number>();
+    for (const share of this.discountShares) {
+      if (!share.locked) continue;
+      const value = parseMoney(share.value);
+      if (value !== null) lockedValues.set(share.memberId, value);
+    }
+    this.discountShares = allocateRemaining(this.group.members.map(member => member.id), lockedValues, this.wholeDiscountCents).map(share => ({
+      memberId: share.memberId,
+      locked: lockedValues.has(share.memberId),
+      value: share.memberId === keep?.memberId ? keep.value : moneyInput(share.value)
+    }));
   }
 
   setDiscountMode(mode: ReceiptDiscountMode): void {
@@ -286,17 +365,19 @@ export class ReceiptEditorComponent implements OnChanges, OnDestroy {
   }
 
   private ensureDiscountShares(): void {
-    const existing = new Map(this.discountShares.map(share => [share.memberId, share.value]));
+    const existing = new Map(this.discountShares.map(share => [share.memberId, share]));
     this.discountShares = this.group.members.map(member => ({
       memberId: member.id,
-      value: existing.get(member.id) ?? '0.00'
+      value: existing.get(member.id)?.value ?? '0.00',
+      locked: existing.get(member.id)?.locked ?? false
     }));
   }
 
+  /** Resets every discount share to the auto pool and splits the saving equally again. */
   splitDiscountEqually(): void {
     if (this.isReadOnly || this.busy || this.wholeDiscountCents <= 0) return;
     this.discountShares = equalShares(this.group.members.map(member => member.id), this.wholeDiscountCents, 'AMOUNT').map(share => ({
-      memberId: share.memberId, value: moneyInput(share.value)
+      memberId: share.memberId, value: moneyInput(share.value), locked: false
     }));
   }
 

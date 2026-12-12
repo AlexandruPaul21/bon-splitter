@@ -55,6 +55,10 @@
 .share-value { display: flex; align-items: center; gap: 7px; }
 .share-value input { text-align: right; width: 74px; padding: 6px 8px; font-size: 12px; font-variant-numeric: tabular-nums; }
 .share-value span { min-width: 25px; text-align: right; color: var(--muted-soft); font-size: 11px; }
+.share-fixed input { border-color: var(--brand-border); background: var(--brand-soft); font-weight: 700; }
+.share-reset { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted-soft); cursor: pointer; flex-shrink: 0; }
+.share-reset:hover:not(:disabled) { background: var(--brand-soft); color: var(--brand); }
+.share-reset .pi { font-size: 11px; }
 .not-included { color: var(--muted-faint); font-size: 11px; }
 .share-footer { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 5px; border-top: 1px solid var(--border-soft); padding: 14px 0 0; margin-top: 6px; color: var(--muted); font-size: 11px; }
 .share-footer strong { color: var(--text-soft); font-size: 11px; }
