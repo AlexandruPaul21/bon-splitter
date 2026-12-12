@@ -1,6 +1,6 @@
 # Bon Splitter
 
-A private, single-organizer receipt splitter. Upload a PDF or phone photo, review a locally extracted draft, allocate line items to group members, and see exactly who owes whom. The app never sends receipts to an AI or OCR cloud service; group members are names, not user accounts.
+A private, single-organizer receipt splitter. Upload a PDF or phone photo, review a locally extracted draft, allocate line items to group members, and see exactly who owes whom. Receipts stay on the server unless you explicitly opt in to AI extraction for a specific upload (see [AI extraction mode](#ai-extraction-mode-optional)); group members are names, not user accounts.
 
 ## Requirements
 
@@ -9,7 +9,7 @@ A private, single-organizer receipt splitter. Upload a PDF or phone photo, revie
 - Optional for photo/scanned-PDF extraction: local `tesseract` binary and the `eng` OCR language pack. Without it, PDF text extraction and manual editing still work.
 - A private directory for the SQLite database and original files, writable by the backend process. **Never serve this directory statically.**
 
-Verified in this container with Temurin JDK 21.0.5, Gradle wrapper 8.10.2, Node 18.20, and Tesseract 5.3: `./gradlew test` (5 calculator unit tests + 1 end-to-end auth/CSRF/confirm/balance integration test), `npm test` (4 passing), `npm run build`, and a live backend+frontend run covering text-PDF extraction, photo OCR, malformed uploads, confirmed-vs-draft balances, and restart persistence.
+Verified with Temurin JDK 21 and the committed Gradle wrapper: `./gradlew test` covers the split calculator, the heuristic `ReceiptParser`, the AI extractor (offline, with a local stub HTTP server), the auth/CSRF/confirm/balance flow tests, and the sample-receipt extraction test (which auto-skips when `samples/` or a `tesseract` binary is absent); `npm test` and `npm run build` (Angular AOT doubles as the typecheck) also pass.
 
 ## Development
 
@@ -21,6 +21,8 @@ cd backend
 
 The backend listens on `http://localhost:8080`. On first access create an organizer password (4+ characters); no public user registration exists. Default private data location is `backend/data` when started from `backend/`. Set `RECEIPT_DATA_DIR=/absolute/private/path` in production. Optionally set `TESSERACT_COMMAND` to an absolute binary path. Set `RECEIPT_SECURE_COOKIE=true` for any HTTPS deployment so the session cookie is Secure; use a trusted reverse proxy and configure forwarded headers appropriately. The default `false` supports only local HTTP development. Never expose an HTTP deployment publicly. Login attempts are rate-limited (5 per 15 minutes per IP).
 
+Application logging (`app.receiptshare`) runs at `DEBUG` by default locally — extraction decisions, AI request/response diagnostics, migrations, and auth events all show up in the console. Set `RECEIPT_LOG_LEVEL=INFO` (the Docker image already does) for quieter production logs; `WARN`/`ERROR` are used for rejected uploads, AI fallbacks, and unexpected failures respectively. Debug logs may include receipt content, so keep them local.
+
 The Gradle build builds the frontend automatically and bundles it into the backend's static resources, so `bootRun` serves the whole app (UI + API) from `http://localhost:8080` — no separate frontend dev server is required. `bootJar` produces a single self-contained jar. The frontend build needs Node.js; it's skipped (up-to-date) when nothing changed. You can still run the frontend dev server below for fast UI iteration.
 
 ```bash
@@ -31,6 +33,23 @@ npm start
 ```
 
 Open the Angular development URL shown in the terminal (normally `http://localhost:4200`); its proxy forwards `/api` to the backend. For deployment, just build the backend: `cd backend && ./gradlew bootJar` bundles the frontend into the jar automatically (it runs `npm install`/`npm run build` in `frontend/` and stages the output under `backend/build/generated/frontend/static`, which is served at `/`). Restrict access to the organizer and use HTTPS.
+
+## AI extraction mode (optional)
+
+By default every receipt is read entirely on the server (PDFBox text + local Tesseract, tuned for common Romanian stores). **AI mode** additionally offers per-upload extraction through an OpenAI-compatible chat-completions endpoint, which understands any store, layout, language, and currency. It is fully opt-in: nothing leaves the server until you configure a provider, and each upload is sent only when the receipt is explicitly created with the *AI extraction* option (AI failures silently fall back to local OCR, and the draft notes what happened).
+
+Configure the backend with environment variables (all optional; AI mode is enabled only when both URL and key are set):
+
+- `RECEIPT_AI_BASE_URL` — OpenAI-compatible base URL, e.g. `https://generativelanguage.googleapis.com/v1beta/openai` for Google Gemini.
+- `RECEIPT_AI_API_KEY` — provider API key (Gemini: [AI Studio](https://aistudio.google.com/apikey); student Plus subscribers get higher free-tier limits).
+- `RECEIPT_AI_MODEL` — defaults to `gemini-3.5-flash`; works with any vision-capable model the endpoint serves (`gemini-3.5-flash`, `gemini-3.5-flash-lite`, `gpt-4o-mini`, an OpenRouter `:free` model, a local Ollama `llava`, …).
+- `RECEIPT_AI_TIMEOUT_SECONDS` — defaults to `60`.
+
+For local development you can also drop these (env-var style, e.g. `RECEIPT_AI_API_KEY=...`) into a git-ignored `env.properties` at the repository root; the backend imports it automatically. OS environment variables still take precedence, and the file is never read by Docker/CI.
+
+For Docker, pass them at run time (never bake the key into the image): `docker run -e RECEIPT_AI_BASE_URL=… -e RECEIPT_AI_API_KEY=… -e RECEIPT_AI_MODEL=… …`. Only the receipt's own text/image is sent; group data, names, and balances never leave the server. The toggle appears in the "Add a receipt" dialog only while the server reports AI configured (`GET /api/extraction/ai-status`).
+
+**Model choice & troubleshooting.** Vision accuracy hinges on the model: smaller `*-lite` models are noticeably flakier at assigning stacked discount lines (`Reducere Lidl Plus`, `Economisiti …`, `Kaufland Card XTRA …`) to the right item, which is why the default is the stronger `gemini-3.5-flash`. If a draft looks wrong, re-upload and compare, or switch `RECEIPT_AI_MODEL`. When AI mode fails (bad/revoked key, deprecated model, no network), the provider's actual error — and the requested URL and model — are logged at `WARN` and prefixed to the draft's note, so a wrong model name or key is immediately visible; the classic local-OCR path always runs as the fallback. Photos within size limits are forwarded to the model byte-for-byte, so the model sees exactly what you uploaded.
 
 ## Running from IntelliJ IDEA
 
@@ -63,6 +82,10 @@ The repository root contains an IntelliJ project (`.idea/`) that already links t
    - `RECEIPT_DATA_DIR` — private data directory (SQLite + original files). Omit to keep `backend/data`.
    - `TESSERACT_COMMAND` — only if `tesseract` is not on `PATH`.
    - `RECEIPT_SECURE_COOKIE=true` — only for HTTPS deployments.
+   - `RECEIPT_AI_BASE_URL` / `RECEIPT_AI_API_KEY` / `RECEIPT_AI_MODEL` — only for the opt-in [AI extraction mode](#ai-extraction-mode-optional).
+   - `RECEIPT_LOG_LEVEL` — `INFO` for quieter logs; local default is `DEBUG`.
+
+   (Since the working directory is `backend/`, the run config also picks up the gitignored repo-root `env.properties` automatically — no need to paste secrets into the run config.)
 4. Run it. The API listens on `http://localhost:8080`. On first access the UI prompts you to create the organizer password.
 
 ### Frontend run configuration
@@ -89,8 +112,8 @@ Start the backend, then the frontend, then open `http://localhost:4200`. Create 
 
 ## How splitting works
 
-Create a group in a two-decimal currency, then add members. Upload a receipt (PDF, JPEG, PNG; max 8 MB) or create a blank one. Text PDFs are read with PDFBox; scanned PDFs (first two pages) and photos are processed by local Tesseract. The extraction is **only a guess**: fix every item, subtotal, discount, tax, tip, total, and payer. Assign each item by exact minor-unit amounts or percentages (stored as 10,000 basis points). Item amounts must sum to subtotal; `subtotal − discount + tax + tip` must equal total. On confirmation, discounts are prorated across gross item shares; tax and tip are prorated across net shares. Largest-remainder rounding conserves every cent. Only confirmed receipts affect balances (`paid − owed`); positive balances are owed money. One member pays each receipt. Receipt-wide surcharges beyond tax/tip should be entered as items. Editing a confirmed receipt is intentionally disabled.
+Create a group in a two-decimal currency, then add members. Upload a receipt (PDF, JPEG, PNG; max 8 MB) or create a blank one. Text PDFs are read with PDFBox; scanned PDFs (first two pages) and photos are processed by local Tesseract. With the optional [AI extraction mode](#ai-extraction-mode-optional) configured, the upload dialog offers an *AI extraction* option that understands any receipt type, language, and currency, falling back to local OCR on any AI failure. The extraction is **only a guess**: fix every item, subtotal, discount, tax, tip, total, and payer. Assign each item by exact minor-unit amounts or percentages (stored as 10,000 basis points). Item amounts must sum to subtotal; `subtotal − discount + tax + tip` must equal total. On confirmation, discounts are prorated across gross item shares; tax and tip are prorated across net shares. Largest-remainder rounding conserves every cent. Only confirmed receipts affect balances (`paid − owed`); positive balances are owed money. One member pays each receipt. Receipt-wide surcharges beyond tax/tip should be entered as items. Editing a confirmed receipt is intentionally disabled.
 
 ## Backup and security
 
-Back up the entire private data directory, including `receipts.sqlite` **and** `files/`, together while the backend is stopped (SQLite WAL may contain uncheckpointed transactions otherwise). Protect backups as carefully as receipts. The organizer's password is hashed, not recoverable; if forgotten, restoring a backup or manually resetting the stored hash is necessary. Session cookies are HttpOnly and SameSite Strict; the SPA requests a CSRF token before mutating requests. Private receipt originals are fetched only through authenticated `/api/receipts/:id/file`. Keep images and PDFs from unknown sources within server-side upload limits. No external services, CDNs, or analytics are required.
+Back up the entire private data directory, including `receipts.sqlite` **and** `files/`, together while the backend is stopped (SQLite WAL may contain uncheckpointed transactions otherwise). Protect backups as carefully as receipts. The organizer's password is hashed, not recoverable; if forgotten, restoring a backup or manually resetting the stored hash is necessary. Session cookies are HttpOnly and SameSite Strict; the SPA requests a CSRF token before mutating requests. Private receipt originals are fetched only through authenticated `/api/receipts/:id/file`. Keep images and PDFs from unknown sources within server-side upload limits. No external services, CDNs, or analytics are required; the only outbound call possible is the opt-in [AI extraction mode](#ai-extraction-mode-optional) for uploads where you explicitly chose it.

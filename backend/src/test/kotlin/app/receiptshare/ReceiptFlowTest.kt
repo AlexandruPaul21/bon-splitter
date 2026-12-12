@@ -2,15 +2,18 @@ package app.receiptshare
 
 import com.fasterxml.jackson.databind.ObjectMapper
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.http.MediaType
+import org.springframework.mock.web.MockMultipartFile
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
@@ -19,6 +22,7 @@ import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.springframework.test.annotation.DirtiesContext
 import java.nio.file.Files
+import java.util.Base64
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -29,6 +33,9 @@ class ReceiptFlowTest @Autowired constructor(private val mvc: MockMvc, private v
         @DynamicPropertySource
         fun dataDir(registry: DynamicPropertyRegistry) {
             registry.add("receipt-share.data-dir") { Files.createTempDirectory("receipt-share-test-").toString() }
+            // A local env.properties may configure real AI credentials; keep tests offline.
+            registry.add("receipt-share.ai.base-url") { "" }
+            registry.add("receipt-share.ai.api-key") { "" }
         }
     }
 
@@ -201,5 +208,28 @@ class ReceiptFlowTest @Autowired constructor(private val mvc: MockMvc, private v
         assertEquals(0, json.readTree(receipts.response.contentAsString).size())
         val after = mvc.perform(get("/api/groups/$groupId/balances").session(session)).andExpect(status().isOk).andReturn()
         assertEquals(0, json.readTree(after.response.contentAsString)["members"].sumOf { kotlin.math.abs(it["balance"].asInt()) })
+    }
+
+    @Test
+    fun `ai uploads fall back to local extraction when ai is not configured`() {
+        val setup = mvc.perform(post("/api/auth/setup").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+            .content("""{"password":"long organizer password"}"""))
+            .andExpect(status().isOk).andReturn()
+        val session = setup.request.session as MockHttpSession
+        val group = mvc.perform(post("/api/groups").session(session).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+            .content("""{"name":"Home","currency":"EUR"}"""))
+            .andExpect(status().isOk).andReturn()
+        val groupId = json.readTree(group.response.contentAsString)["id"].asText()
+        mvc.perform(post("/api/groups/$groupId/members").session(session).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+            .content("""{"name":"Alice"}""")).andExpect(status().isOk)
+        mvc.perform(get("/api/extraction/ai-status")).andExpect(status().isUnauthorized)
+        val status = mvc.perform(get("/api/extraction/ai-status").session(session)).andExpect(status().isOk).andReturn()
+        assertEquals(false, json.readTree(status.response.contentAsString)["configured"].asBoolean())
+        val png = Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
+        val file = MockMultipartFile("file", "receipt.png", "image/png", png)
+        val draft = mvc.perform(multipart("/api/groups/$groupId/receipts").file(file)
+            .param("mode", "ai").session(session).with(csrf()))
+            .andExpect(status().isOk).andReturn()
+        assertTrue(json.readTree(draft.response.contentAsString)["extractionNote"].asText().contains("AI mode is not configured"))
     }
 }

@@ -53,7 +53,11 @@ COPY --from=build /workspace/backend/build/libs/receipt-share-backend-*.jar app.
 
 ENV RECEIPT_DATA_DIR=/data \
     TESSERACT_COMMAND=/usr/bin/tesseract \
-    RECEIPT_SECURE_COOKIE=false
+    RECEIPT_SECURE_COOKIE=false \
+    RECEIPT_LOG_LEVEL=INFO
+# Optional opt-in AI extraction: pass at run time, never bake into the image, e.g.
+# docker run -e RECEIPT_AI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai \
+#   -e RECEIPT_AI_API_KEY=... -e RECEIPT_AI_MODEL=gemini-3.5-flash
 
 VOLUME /data
 EXPOSE 8080

@@ -46,6 +46,7 @@ class SecurityConfiguration {
 
 @Service
 class OrganizerAuth(private val jdbc: JdbcTemplate) {
+    private val log = org.slf4j.LoggerFactory.getLogger(javaClass)
     private val encoder = BCryptPasswordEncoder()
     private val attempts = ConcurrentHashMap<String, MutableList<Instant>>()
     private val contexts = HttpSessionSecurityContextRepository()
@@ -56,7 +57,9 @@ class OrganizerAuth(private val jdbc: JdbcTemplate) {
         if (password.length < 4 || password.length > 256) throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Password must be 4–256 characters")
         try {
             jdbc.update("INSERT INTO organizer(id, password_hash) VALUES (1, ?)", encoder.encode(password))
+            log.info("Organizer password created; first session started")
         } catch (_: org.springframework.dao.DataAccessException) {
+            log.warn("Setup attempted but the organizer is already configured")
             throw ResponseStatusException(HttpStatus.CONFLICT, "Organizer already configured")
         }
         authenticate(request, response)
@@ -68,14 +71,19 @@ class OrganizerAuth(private val jdbc: JdbcTemplate) {
         val record = attempts.computeIfAbsent(ip) { mutableListOf() }
         synchronized(record) {
             record.removeIf { it.isBefore(now.minusSeconds(15 * 60)) }
-            if (record.size >= 5) throw ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Please try again in 15 minutes")
+            if (record.size >= 5) {
+                log.warn("Login rate limit reached for {}; refusing attempts for 15 minutes", ip)
+                throw ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Please try again in 15 minutes")
+            }
             val hash = jdbc.query("SELECT password_hash FROM organizer WHERE id = 1", { rs, _ -> rs.getString(1) }).firstOrNull()
             if (hash == null || !encoder.matches(password, hash)) {
                 record.add(now)
+                log.warn("Failed organizer login from {} ({} failed attempt(s) in the last 15 minutes)", ip, record.size)
                 throw ResponseStatusException(HttpStatus.UNAUTHORIZED, "Incorrect password")
             }
             record.clear()
         }
+        log.info("Organizer signed in from {}", ip)
         request.getSession(false)?.invalidate()
         authenticate(request, response)
     }

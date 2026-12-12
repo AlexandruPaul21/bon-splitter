@@ -14,6 +14,8 @@ import org.springframework.web.bind.annotation.RestController
 @RestController
 @RequestMapping("/api/auth")
 class AuthController(private val auth: OrganizerAuth) {
+    private val log = org.slf4j.LoggerFactory.getLogger(javaClass)
+
     data class Credentials(val password: String)
     data class SessionStatus(val authenticated: Boolean, val setupRequired: Boolean)
     data class Token(val token: String, val headerName: String)
@@ -39,6 +41,7 @@ class AuthController(private val auth: OrganizerAuth) {
 
     @PostMapping("/logout")
     fun logout(request: HttpServletRequest): SessionStatus {
+        log.info("Organizer signed out")
         request.getSession(false)?.invalidate()
         SecurityContextHolder.clearContext()
         return SessionStatus(false, false)

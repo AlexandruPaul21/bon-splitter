@@ -43,9 +43,14 @@ export class ApiService {
     return this.http.get<Receipt[]>(`/api/groups/${encodeURIComponent(groupId)}/receipts`, { withCredentials: true });
   }
 
-  createReceipt(groupId: string, file?: File): Observable<Receipt> {
+  aiStatus(): Observable<{ configured: boolean }> {
+    return this.http.get<{ configured: boolean }>('/api/extraction/ai-status', { withCredentials: true });
+  }
+
+  createReceipt(groupId: string, file?: File, aiMode = false): Observable<Receipt> {
     const form = new FormData();
     if (file) form.append('file', file, file.name);
+    if (file && aiMode) form.append('mode', 'ai');
     return this.http.post<Receipt>(`/api/groups/${encodeURIComponent(groupId)}/receipts`, form, { withCredentials: true });
   }
 

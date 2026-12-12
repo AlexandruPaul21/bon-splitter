@@ -264,3 +264,9 @@
   .tab-bar { display: none; }
   .workspace-main { padding-bottom: calc(88px + var(--safe-bottom)); }
 }
+
+.ai-mode-options { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 12px 2px 0; }
+.ai-mode-option { display: flex; align-items: flex-start; gap: 7px; cursor: pointer; font-size: 12px; font-weight: 600; color: var(--text-soft); }
+.ai-mode-option input { margin: 2px 0 0; accent-color: var(--brand); width: 14px; height: 14px; flex-shrink: 0; cursor: pointer; }
+.ai-mode-option span { white-space: nowrap; }
+.ai-mode-option small { display: block; font-weight: 400; color: var(--muted-soft); }

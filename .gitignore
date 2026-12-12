@@ -19,3 +19,6 @@ frontend/.angular/
 .vscode/
 *.iml
 .DS_Store
+
+# Variables and secrets
+env.properties

@@ -79,6 +79,8 @@ export class AppComponent implements OnInit {
   selectedFile: File | null = null;
   uploadBusy = false;
   uploadError = '';
+  aiAvailable = false;
+  aiMode = localStorage.getItem('receipt-share-ai-mode') === 'on';
   markPaidBusy = false;
   loggingOut = false;
   mobileNavOpen = false;
@@ -131,7 +133,7 @@ export class AppComponent implements OnInit {
       next: state => {
         this.authenticated = state.authenticated;
         this.setupRequired = state.setupRequired;
-        if (this.authenticated) this.loadGroups();
+        if (this.authenticated) { this.loadGroups(); this.loadAiStatus(); }
       },
       error: () => { this.authError = 'Unable to connect. Check that the server is running, then try again.'; }
     });
@@ -151,7 +153,7 @@ export class AppComponent implements OnInit {
           this.setupRequired = state.setupRequired;
           this.password = '';
           this.confirmPassword = '';
-          if (state.authenticated) this.loadGroups();
+          if (state.authenticated) { this.loadGroups(); this.loadAiStatus(); }
           else this.authError = 'Authentication did not complete. Please try again.';
         },
         error: error => { this.authError = this.errorText(error, this.setupRequired ? 'Could not finish setup.' : 'Incorrect password or login unavailable.'); }
@@ -324,6 +326,21 @@ export class AppComponent implements OnInit {
     }
   }
 
+  private loadAiStatus(): void {
+    this.api.aiStatus().subscribe({
+      next: status => {
+        this.aiAvailable = status.configured;
+        if (!status.configured) this.aiMode = false;
+      },
+      error: () => { this.aiAvailable = false; }
+    });
+  }
+
+  setAiMode(on: boolean): void {
+    this.aiMode = on;
+    localStorage.setItem('receipt-share-ai-mode', on ? 'on' : 'off');
+  }
+
   createReceipt(): void {
     const group = this.activeGroup;
     if (!group || this.uploadBusy) return;
@@ -334,7 +351,7 @@ export class AppComponent implements OnInit {
       return;
     }
     this.uploadBusy = true;
-    this.api.createReceipt(group.id, this.selectedFile ?? undefined).pipe(finalize(() => { this.uploadBusy = false; })).subscribe({
+    this.api.createReceipt(group.id, this.selectedFile ?? undefined, this.aiMode).pipe(finalize(() => { this.uploadBusy = false; })).subscribe({
       next: receipt => {
         if (this.activeGroupId === group.id) {
           this.receipts = [receipt, ...this.receipts.filter(item => item.id !== receipt.id)];

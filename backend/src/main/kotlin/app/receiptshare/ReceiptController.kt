@@ -26,6 +26,8 @@ class ReceiptController(
     private val repository: ReceiptRepository,
     private val extraction: ReceiptExtractionService
 ) {
+    private val log = org.slf4j.LoggerFactory.getLogger(javaClass)
+
     data class GroupInput(val name: String, val currency: String)
     data class MemberInput(val name: String)
 
@@ -48,17 +50,26 @@ class ReceiptController(
     fun receipts(@PathVariable groupId: String): List<Receipt> = repository.receipts(groupId)
 
     @PostMapping("/groups/{groupId}/receipts")
-    fun upload(@PathVariable groupId: String, @RequestParam(value = "file", required = false) file: MultipartFile?): Receipt {
+    fun upload(
+        @PathVariable groupId: String,
+        @RequestParam(value = "file", required = false) file: MultipartFile?,
+        @RequestParam(value = "mode", required = false, defaultValue = "classic") mode: String
+    ): Receipt {
         repository.group(groupId)
         if (file == null) return repository.createDraft(groupId, ReceiptEdit(), "Enter the receipt details manually.", null, null, null)
-        val saved = extraction.store(file)
+        log.info("POST /groups/{}/receipts mode='{}' file='{}' ({} bytes, {})", groupId, mode, file.originalFilename, file.size, file.contentType)
+        val saved = extraction.store(file, mode)
         return try {
             repository.createDraft(groupId, saved.extracted.edit, saved.extracted.note, saved.fileName, saved.storedName, saved.mediaType)
         } catch (error: Exception) {
+            log.error("Could not store the draft for the uploaded receipt '{}'; deleting the saved file", saved.fileName, error)
             Files.deleteIfExists(extraction.path(saved.storedName))
             throw error
         }
     }
+
+    @GetMapping("/extraction/ai-status")
+    fun aiStatus(): Map<String, Boolean> = mapOf("configured" to extraction.aiConfigured)
 
     @GetMapping("/receipts/{id}")
     fun receipt(@PathVariable id: String): Receipt = repository.receipt(id)
@@ -74,7 +85,10 @@ class ReceiptController(
     }
 
     @PostMapping("/receipts/{id}/confirm")
-    fun confirm(@PathVariable id: String): Receipt = repository.confirm(id)
+    fun confirm(@PathVariable id: String): Receipt {
+        log.info("Confirming receipt {}", id)
+        return repository.confirm(id)
+    }
 
     @GetMapping("/receipts/{id}/file")
     fun file(@PathVariable id: String): ResponseEntity<FileSystemResource> {
@@ -109,15 +123,24 @@ class ReceiptController(
 
 @RestControllerAdvice
 class ApiErrorHandler {
+    private val log = org.slf4j.LoggerFactory.getLogger(javaClass)
+
     @ExceptionHandler(IllegalArgumentException::class)
-    fun invalid(error: IllegalArgumentException): ResponseEntity<Map<String, String>> =
-        ResponseEntity.status(HttpStatus.BAD_REQUEST).body(mapOf("message" to (error.message ?: "Invalid request")))
+    fun invalid(error: IllegalArgumentException): ResponseEntity<Map<String, String>> {
+        log.warn("400 from request validation: {}", error.message)
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(mapOf("message" to (error.message ?: "Invalid request")))
+    }
 
     @ExceptionHandler(org.springframework.dao.DataAccessException::class)
-    fun constraint(@Suppress("UNUSED_PARAMETER") error: org.springframework.dao.DataAccessException): ResponseEntity<Map<String, String>> =
-        ResponseEntity.status(HttpStatus.BAD_REQUEST).body(mapOf("message" to "Invalid group member or duplicate entry"))
+    fun constraint(error: org.springframework.dao.DataAccessException): ResponseEntity<Map<String, String>> {
+        log.warn("400 from a database constraint: {}", error.message)
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(mapOf("message" to "Invalid group member or duplicate entry"))
+    }
 
     @ExceptionHandler(org.springframework.web.server.ResponseStatusException::class)
-    fun status(error: org.springframework.web.server.ResponseStatusException): ResponseEntity<Map<String, String>> =
-        ResponseEntity.status(error.statusCode).body(mapOf("message" to (error.reason ?: "Request failed")))
+    fun status(error: org.springframework.web.server.ResponseStatusException): ResponseEntity<Map<String, String>> {
+        val line = "Request failed with HTTP ${error.statusCode.value()}: ${error.reason ?: "no reason given"}"
+        if (error.statusCode.is5xxServerError) log.error(line, error) else log.warn(line)
+        return ResponseEntity.status(error.statusCode).body(mapOf("message" to (error.reason ?: "Request failed")))
+    }
 }

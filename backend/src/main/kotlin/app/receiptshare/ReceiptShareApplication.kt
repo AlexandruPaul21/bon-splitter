@@ -16,6 +16,8 @@ class ReceiptShareApplication {
     fun dataSource(@Value("\${receipt-share.data-dir}") dataDir: String): DataSource {
         val dir = Path.of(dataDir).toAbsolutePath().normalize()
         Files.createDirectories(dir)
+        org.slf4j.LoggerFactory.getLogger(ReceiptShareApplication::class.java)
+            .info("Using private data directory {}", dir)
         val config = SQLiteConfig().apply {
             enforceForeignKeys(true)
             setBusyTimeout(5000)

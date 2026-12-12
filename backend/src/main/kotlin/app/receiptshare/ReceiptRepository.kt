@@ -11,6 +11,8 @@ import java.util.UUID
 
 @Repository
 class ReceiptRepository(private val jdbc: JdbcTemplate) {
+    private val log = org.slf4j.LoggerFactory.getLogger(javaClass)
+
     fun groups(): List<Group> = jdbc.query("SELECT id, name, currency FROM groups ORDER BY created_at DESC, id DESC", { rs, _ ->
         Group(rs.getString("id"), rs.getString("name"), rs.getString("currency"), members(rs.getString("id")))
     })
@@ -90,6 +92,7 @@ class ReceiptRepository(private val jdbc: JdbcTemplate) {
     fun createDraft(groupId: String, edit: ReceiptEdit, note: String?, fileName: String?, storedName: String?, mediaType: String?): Receipt {
         group(groupId)
         val id = UUID.randomUUID().toString()
+        log.info("Creating draft receipt {} in group {} (items={}, file={})", id, groupId, edit.items.size, fileName ?: "none")
         jdbc.update("""INSERT INTO receipts(id, group_id, status, file_name, stored_name, media_type, extraction_note)
             VALUES (?, ?, 'DRAFT', ?, ?, ?, ?)""", id, groupId, fileName, storedName, mediaType, note)
         return update(id, edit)
@@ -143,12 +146,15 @@ class ReceiptRepository(private val jdbc: JdbcTemplate) {
         require(receipt.store.isNotBlank() && receipt.date != null) { "Enter a store and receipt date" }
         SplitCalculator.charges(receipt, members(receipt.groupId).map { it.id }.toSet())
         jdbc.update("UPDATE receipts SET status = 'CONFIRMED' WHERE id = ?", id)
+        log.info("Receipt {} confirmed (store='{}', total={})", id, receipt.store, receipt.total)
         return receipt(id)
     }
 
     fun markGroupPaid(groupId: String): Int {
         group(groupId)
-        return jdbc.update("UPDATE receipts SET status = 'PAID' WHERE group_id = ? AND status = 'CONFIRMED'", groupId)
+        val paid = jdbc.update("UPDATE receipts SET status = 'PAID' WHERE group_id = ? AND status = 'CONFIRMED'", groupId)
+        log.info("Marked {} confirmed receipt(s) paid in group {}", paid, groupId)
+        return paid
     }
 
     @Transactional

@@ -1,11 +1,13 @@
 package app.receiptshare
 
+import org.slf4j.LoggerFactory
 import org.springframework.core.io.ClassPathResource
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator
 import javax.sql.DataSource
 
 class SchemaInitialization(dataSource: DataSource) {
     init {
+        val log = LoggerFactory.getLogger(SchemaInitialization::class.java)
         dataSource.connection.use { connection ->
             connection.createStatement().use { statement ->
                 statement.executeUpdate("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY)")
@@ -21,10 +23,13 @@ class SchemaInitialization(dataSource: DataSource) {
                 )
                 require(version in 0..migrations.keys.max()) { "Database was created by a newer version of the app" }
                 val pending = migrations.keys.filter { it > version }.sorted()
+                log.info("SQLite schema at version {}; {} pending migration(s){}", version, pending.size,
+                    if (pending.isEmpty()) "" else ": ${pending.joinToString()}")
                 if (pending.isNotEmpty()) {
                     statement.execute("PRAGMA foreign_keys = OFF")
                     try {
                         for (target in pending) {
+                            log.info("Applying migration V{} ({})", target, migrations.getValue(target))
                             connection.autoCommit = false
                             try {
                                 ResourceDatabasePopulator(ClassPathResource(migrations.getValue(target))).populate(connection)

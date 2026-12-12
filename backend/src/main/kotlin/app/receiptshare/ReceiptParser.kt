@@ -9,6 +9,8 @@ import java.time.LocalDate
 object ReceiptParser {
     data class Result(val edit: ReceiptEdit, val note: String)
 
+    private val logger = org.slf4j.LoggerFactory.getLogger(ReceiptParser::class.java)
+
     private val price = Regex("\\d{1,8}[.,]\\s?\\d{2}")
     private val quantityContinuation = Regex("^\\d[\\d.,]*\\s*\\*\\s*\\d[\\d.,]*$")
     private val weightContinuation = Regex("^\\d[\\d.,]*\\s*(?:KG|G|BUC|ML|L)\\s*$", RegexOption.IGNORE_CASE)
@@ -110,6 +112,8 @@ object ReceiptParser {
         val subtotal = items.sumOf { it.amount - it.discount }
         val discount = items.sumOf { it.discount }
         val total = printedTotal ?: (subtotal - wholeDiscount).coerceAtLeast(0)
+        logger.debug("Heuristic parse produced store='{}', date={}, items={}, subtotal={}, discount={}, wholeDiscount={}, total={}",
+            store, date, items.size, subtotal, discount, wholeDiscount, total)
         val resultNote = "$note ${if (items.isEmpty()) "No items recognized; enter them manually." else "Items and totals are guesses; verify all amounts and add tax, tip or discounts as needed."}"
         return Result(
             ReceiptEdit(

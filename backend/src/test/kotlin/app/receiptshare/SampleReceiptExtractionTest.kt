@@ -12,7 +12,7 @@ import java.nio.file.Path
 // the samples or a tesseract binary are not available.
 class SampleReceiptExtractionTest {
     private val samples = Path.of("..", "samples").toAbsolutePath().normalize()
-    private val service = ReceiptExtractionService(Files.createTempDirectory("receipt-sample-").toString(), "tesseract")
+    private val service = ReceiptExtractionService(Files.createTempDirectory("receipt-sample-").toString(), "tesseract", AiExtractor("", "", "gemini-3.5-flash-lite", 60))
 
     @Test
     fun `kaufland text pdfs extract items promos and totals`() {

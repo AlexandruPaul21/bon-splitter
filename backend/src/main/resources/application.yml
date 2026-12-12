@@ -9,6 +9,12 @@ server:
   tomcat:
     max-swallow-size: 10MB
 spring:
+  config:
+    # Optional local secrets/settings (env-var style keys), picked up from the repo root
+    # or the process working directory; OS environment variables still take precedence.
+    import:
+      - optional:file:./env.properties
+      - optional:file:../env.properties
   servlet:
     multipart:
       max-file-size: 10MB
@@ -18,6 +24,15 @@ spring:
   autoconfigure:
     exclude:
       - org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration
+logging:
+  level:
+    # DEBUG locally (may log receipt content). Docker/production sets RECEIPT_LOG_LEVEL=INFO.
+    app.receiptshare: ${RECEIPT_LOG_LEVEL:DEBUG}
 receipt-share:
   data-dir: ${RECEIPT_DATA_DIR:./data}
   tesseract: ${TESSERACT_COMMAND:tesseract}
+  ai:
+    base-url: ${RECEIPT_AI_BASE_URL:}
+    api-key: ${RECEIPT_AI_API_KEY:}
+    model: ${RECEIPT_AI_MODEL:gemini-3.5-flash}
+    timeout-seconds: ${RECEIPT_AI_TIMEOUT_SECONDS:60}
