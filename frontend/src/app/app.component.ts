@@ -371,9 +371,21 @@ export class AppComponent implements OnInit {
     const previous = this.receipts.find(item => item.id === receipt.id);
     this.receipts = this.receipts.map(item => item.id === receipt.id ? receipt : item);
     if (receipt.status === 'CONFIRMED') {
-      if (previous?.status === 'DRAFT') this.selectedReceiptId = null;
+      if (previous?.status === 'DRAFT') {
+        this.selectedReceiptId = null;
+        this.showSuccess('Receipt confirmed. Use the share icon on its row to send everyone the link.');
+      }
       this.refreshBalances(receipt.groupId);
     }
+  }
+
+  copyShareLink(receipt: Receipt): void {
+    if (!receipt.shareToken) return;
+    const link = `${window.location.origin}/share/${encodeURIComponent(receipt.shareToken)}`;
+    navigator.clipboard?.writeText(link).then(
+      () => this.showSuccess('Share link copied — anyone with it can view this receipt.'),
+      () => this.showError('Could not reach the clipboard. Long-press the link to copy it manually.')
+    );
   }
 
   onReceiptContextMenu(event: MouseEvent, receipt: Receipt): void {

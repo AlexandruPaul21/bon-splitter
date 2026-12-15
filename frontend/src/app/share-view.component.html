@@ -1,0 +1,99 @@
+<div class="share-shell">
+  <header class="share-top">
+    <div class="brand"><span class="brand-mark"><i class="pi pi-receipt"></i></span><span>Bon Splitter<span class="brand-dot">.</span></span></div>
+    <span class="shared-chip"><i class="pi pi-share-alt"></i> Shared receipt</span>
+  </header>
+
+  <main class="share-main">
+    <div *ngIf="loading" class="share-state" role="status">
+      <p-progressSpinner strokeWidth="4" ariaLabel="Loading receipt"></p-progressSpinner>
+      <span>Opening the shared receipt…</span>
+    </div>
+
+    <div *ngIf="!loading && (notFound || connectionError || failed)" class="share-state">
+      <div class="state-icon"><i [class]="connectionError ? 'pi pi-wifi' : (notFound ? 'pi pi-link' : 'pi pi-exclamation-triangle')"></i></div>
+      <h1>{{ connectionError ? 'We could not reach the server' : (notFound ? 'This link is no longer available' : 'This receipt cannot be shown right now') }}</h1>
+      <p>{{ connectionError ? 'Check your connection and reload the page.' : (notFound ? 'The receipt it pointed to may have been deleted, or the link was mistyped.' : 'Something about its numbers does not add up. Ask the organizer to review the receipt.') }}</p>
+    </div>
+
+    <ng-container *ngIf="!loading && receipt as r">
+      <section class="share-header">
+        <p class="eyebrow">SHARED RECEIPT</p>
+        <h1>{{ r.store || 'Receipt' }}</h1>
+        <p class="share-meta">
+          <span><i class="pi pi-users"></i> {{ r.groupName }}</span>
+          <span class="dot-separator">·</span>
+          <span><i class="pi pi-calendar"></i> {{ displayDate(r.date) }}</span>
+          <span class="dot-separator">·</span>
+          <p-tag [value]="r.status === 'PAID' ? 'Paid' : 'Confirmed'" [severity]="r.status === 'PAID' ? 'secondary' : 'success'"></p-tag>
+        </p>
+      </section>
+
+      <section class="summary-card" aria-label="Receipt summary">
+        <div class="summary-lines">
+          <div class="summary-line"><span>Subtotal</span><strong>{{ formatMoney(r.subtotal, r.currency) }}</strong></div>
+          <div class="summary-line discount-line" *ngIf="r.wholeDiscount > 0"><span>Whole-receipt discount</span><strong>−{{ formatMoney(r.wholeDiscount, r.currency) }}</strong></div>
+          <div class="summary-line" *ngIf="r.tax > 0"><span>Tax</span><strong>{{ formatMoney(r.tax, r.currency) }}</strong></div>
+          <div class="summary-line" *ngIf="r.tip > 0"><span>Tip</span><strong>{{ formatMoney(r.tip, r.currency) }}</strong></div>
+        </div>
+        <div class="summary-total">
+          <span>Total</span>
+          <strong>{{ formatMoney(r.total, r.currency) }}</strong>
+          <small *ngIf="r.payerName"><i class="pi pi-wallet"></i> Paid by {{ r.payerName }}</small>
+        </div>
+      </section>
+
+      <div class="share-tabs" role="tablist" aria-label="Receipt views">
+        <button type="button" role="tab" [attr.aria-selected]="tab === 'items'" [class.selected]="tab === 'items'" (click)="tab = 'items'"><i class="pi pi-list"></i> Products</button>
+        <button type="button" role="tab" [attr.aria-selected]="tab === 'people'" [class.selected]="tab === 'people'" (click)="tab = 'people'"><i class="pi pi-users"></i> People</button>
+      </div>
+
+      <section *ngIf="tab === 'items'" class="share-section" aria-label="Per product">
+        <div class="item-card" *ngFor="let item of r.items">
+          <div class="item-head">
+            <div class="item-title">
+              <strong>{{ item.description }}</strong>
+              <small *ngIf="item.discount > 0"><s>{{ formatMoney(item.amount, r.currency) }}</s> {{ item.discountMode === 'FINAL' ? 'saving split at the end' : 'after discount' }}</small>
+            </div>
+            <span class="item-price">{{ formatMoney(item.amount - item.discount, r.currency) }}</span>
+          </div>
+          <div class="item-people">
+            <span class="people-chip" *ngFor="let person of item.participants">
+              <span class="chip-avatar">{{ person.name.slice(0, 1).toUpperCase() }}</span>
+              <span class="chip-copy"><strong>{{ person.name }}</strong><small>{{ formatMoney(person.amount, r.currency) }}<ng-container *ngIf="person.shareBp != null"> · {{ percentLabel(person.shareBp) }}</ng-container></small></span>
+            </span>
+          </div>
+        </div>
+      </section>
+
+      <section *ngIf="tab === 'people'" class="share-section" aria-label="Per participant">
+        <div class="person-card" *ngFor="let person of r.participants">
+          <span class="person-avatar">{{ person.name.slice(0, 1).toUpperCase() }}</span>
+          <div class="person-copy">
+            <div class="person-name-line">
+              <strong>{{ person.name }}</strong>
+              <span class="payer-badge" *ngIf="person.isPayer"><i class="pi pi-check-circle"></i> Paid the receipt</span>
+            </div>
+            <div class="person-items" *ngIf="person.items.length">
+              <span class="item-chip" *ngFor="let item of person.items">
+                <span class="chip-description">{{ item.description }}</span>
+                <strong>{{ formatMoney(item.amount, r.currency) }}</strong>
+                <span class="chip-of">/ {{ formatMoney(item.total, r.currency) }}</span>
+                <span class="chip-percent">({{ percentLabel(item.percentBp) }})</span>
+              </span>
+            </div>
+          </div>
+          <div class="person-amounts">
+            <strong>{{ formatMoney(person.amount, r.currency) }}</strong>
+            <small>{{ percentLabel(person.percentBp) }} of total</small>
+          </div>
+        </div>
+      </section>
+
+      <footer class="share-footer">
+        <a *ngIf="r.hasFile" pButton label="Open original receipt" icon="pi pi-external-link" class="p-button-outlined" [href]="fileUrl" target="_blank" rel="noopener"></a>
+        <p>Split with <strong>Bon Splitter</strong> — every share accounted for.</p>
+      </footer>
+    </ng-container>
+  </main>
+</div>

@@ -19,7 +19,9 @@ class SchemaInitialization(dataSource: DataSource) {
                     4 to "db/migration/V4__item_discounts.sql",
                     5 to "db/migration/V5__discount_included.sql",
                     6 to "db/migration/V6__whole_receipt_discounts.sql",
-                    7 to "db/migration/V7__gross_item_discounts.sql"
+                    7 to "db/migration/V7__gross_item_discounts.sql",
+                    8 to "db/migration/V8__share_links.sql",
+                    9 to "db/migration/V9__legacy_gross_allocations.sql"
                 )
                 require(version in 0..migrations.keys.max()) { "Database was created by a newer version of the app" }
                 val pending = migrations.keys.filter { it > version }.sorted()

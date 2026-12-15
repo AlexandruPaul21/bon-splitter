@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
-import { AuthState, Balances, Group, Receipt, ReceiptUpdate } from './models';
+import { AuthState, Balances, Group, Receipt, ReceiptUpdate, SharedReceipt } from './models';
 
 @Injectable({ providedIn: 'root' })
 export class ApiService {
@@ -76,5 +76,10 @@ export class ApiService {
 
   markGroupPaid(groupId: string): Observable<{ paid: number }> {
     return this.http.post<{ paid: number }>(`/api/groups/${encodeURIComponent(groupId)}/receipts/paid`, {}, { withCredentials: true });
+  }
+
+  /** Public share page lookup; deliberately sends no credentials, the link works for anyone. */
+  sharedReceipt(token: string): Observable<SharedReceipt> {
+    return this.http.get<SharedReceipt>(`/api/share/${encodeURIComponent(token)}`);
   }
 }

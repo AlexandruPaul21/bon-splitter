@@ -1,0 +1,4 @@
+env.properties
+**/env.properties
+**/.env
+**/.env.*

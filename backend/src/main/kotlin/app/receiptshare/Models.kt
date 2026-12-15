@@ -44,7 +44,8 @@ data class Receipt(
     val payerId: String? = null,
     val items: List<ReceiptItem> = emptyList(),
     val extractionNote: String? = null,
-    val fileName: String? = null
+    val fileName: String? = null,
+    val shareToken: String? = null
 )
 data class ReceiptEdit(
     val store: String = "",
@@ -63,3 +64,13 @@ data class ReceiptEdit(
 data class MemberBalance(val memberId: String, val name: String, val paid: Long, val owed: Long, val balance: Long)
 data class Settlement(val fromId: String, val toId: String, val amount: Long)
 data class GroupBalances(val members: List<MemberBalance>, val settlements: List<Settlement>)
+data class SharedItemParticipant(val name: String, val amount: Long, val shareBp: Long?)
+data class SharedItem(val description: String, val amount: Long, val discount: Long,
+    val discountMode: DiscountMode, val mode: SplitMode, val participants: List<SharedItemParticipant>)
+data class SharedParticipantItem(val description: String, val amount: Long, val total: Long, val percentBp: Long)
+data class SharedParticipant(val name: String, val amount: Long, val percentBp: Long,
+    val items: List<SharedParticipantItem>, val isPayer: Boolean)
+data class SharedReceipt(val groupName: String, val currency: String, val store: String,
+    val date: LocalDate?, val status: ReceiptStatus, val subtotal: Long, val wholeDiscount: Long,
+    val tax: Long, val tip: Long, val total: Long, val payerName: String?, val hasFile: Boolean,
+    val items: List<SharedItem>, val participants: List<SharedParticipant>)

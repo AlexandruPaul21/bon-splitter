@@ -1,0 +1,16 @@
+title = "Gitleaks Config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Ignore generated and local development files"
+paths = [
+    '''(^|/)\.idea/.*''',
+    '''(^|/)\.gradle/.*''',
+    '''(^|/)build/.*''',
+    '''(^|/)node_modules/.*''',
+    '''(^|/).angular/.*''',
+    '''(^|/)dist/.*''',
+    '''(^|/)env\.properties$'''
+]

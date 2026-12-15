@@ -1,0 +1,5 @@
+CREATE TABLE share_links (
+    token TEXT PRIMARY KEY,
+    receipt_id TEXT NOT NULL UNIQUE REFERENCES receipts(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

@@ -59,6 +59,8 @@ export interface Receipt {
   items: ReceiptItem[];
   extractionNote: string | null;
   fileName: string | null;
+  /** Public link token, present only once the receipt is confirmed; null while it is a draft. */
+  shareToken: string | null;
 }
 
 export type ReceiptUpdate = Pick<Receipt,
@@ -82,4 +84,58 @@ export interface Settlement {
 export interface Balances {
   members: MemberBalance[];
   settlements: Settlement[];
+}
+
+export interface SharedItemParticipant {
+  name: string;
+  /** Money this person pays for the item, in cents. */
+  amount: number;
+  /** Their raw share in basis points, only when the item is split by PERCENT. */
+  shareBp?: number | null;
+}
+
+export interface SharedItem {
+  description: string;
+  amount: number;
+  discount: number;
+  discountMode: DiscountMode;
+  mode: ShareMode;
+  participants: SharedItemParticipant[];
+}
+
+export interface SharedParticipantItem {
+  description: string;
+  /** What this person pays for this item, in cents. */
+  amount: number;
+  /** The item's price being split (the actual price once its discount is folded in). */
+  total: number;
+  /** amount over total, in basis points. */
+  percentBp: number;
+}
+
+export interface SharedParticipant {
+  name: string;
+  /** What this person owes for the whole receipt, in cents. */
+  amount: number;
+  /** Their share of the receipt total, in basis points. */
+  percentBp: number;
+  items: SharedParticipantItem[];
+  isPayer: boolean;
+}
+
+export interface SharedReceipt {
+  groupName: string;
+  currency: string;
+  store: string;
+  date: string | null;
+  status: 'CONFIRMED' | 'PAID';
+  subtotal: number;
+  wholeDiscount: number;
+  tax: number;
+  tip: number;
+  total: number;
+  payerName: string | null;
+  hasFile: boolean;
+  items: SharedItem[];
+  participants: SharedParticipant[];
 }

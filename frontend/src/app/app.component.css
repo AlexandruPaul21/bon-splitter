@@ -118,6 +118,9 @@
 .receipt-row-end { display: flex; align-items: flex-end; flex-direction: column; gap: 8px; }
 .receipt-row-end strong { color: var(--ink); font-size: 14px; font-variant-numeric: tabular-nums; }
 .row-chevron { color: var(--muted-faint); font-size: 10px; margin-left: 8px; }
+.row-share { width: 32px; height: 32px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center; color: var(--brand); background: var(--brand-soft); border: 1px solid var(--brand-border); font-size: 13px; cursor: pointer; flex-shrink: 0; }
+.row-share:hover { background: var(--brand-soft-strong); }
+.row-share:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .empty-card { padding: 52px 24px; background: var(--surface); border: 1px dashed var(--brand-border); border-radius: 12px; display: flex; flex-direction: column; align-items: center; text-align: center; }
 .empty-icon, .add-person-icon { display: flex; align-items: center; justify-content: center; width: 56px; height: 56px; border-radius: 15px; background: var(--chip-green-bg); color: var(--chip-green-ink); font-size: 22px; margin-bottom: 20px; }
 .empty-card h3 { margin: 0 0 9px; font-size: 17px; }

@@ -26,7 +26,7 @@ class SecurityConfiguration {
     @Bean
     fun securityFilterChain(http: HttpSecurity): SecurityFilterChain {
         http.authorizeHttpRequests {
-            it.requestMatchers("/api/auth/me", "/api/auth/csrf", "/api/auth/login", "/api/auth/setup").permitAll()
+            it.requestMatchers("/api/auth/me", "/api/auth/csrf", "/api/auth/login", "/api/auth/setup", "/api/share/**").permitAll()
                 .requestMatchers("/api/**").authenticated()
                 .anyRequest().permitAll()
         }

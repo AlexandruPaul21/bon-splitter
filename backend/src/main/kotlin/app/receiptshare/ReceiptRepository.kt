@@ -81,7 +81,31 @@ class ReceiptRepository(private val jdbc: JdbcTemplate) {
         val discountShares = jdbc.query("SELECT member_id, value FROM discount_shares WHERE receipt_id = ? ORDER BY member_id", { rs, _ ->
             Share(rs.getString(1), rs.getLong(2))
         }, id)
-        return row.copy(items = items, discountShares = discountShares)
+        var shareToken = jdbc.query("SELECT token FROM share_links WHERE receipt_id = ?", { rs, _ -> rs.getString(1) }, id).firstOrNull()
+        if (shareToken == null && row.status != ReceiptStatus.DRAFT) {
+            val minted = UUID.randomUUID().toString()
+            try {
+                jdbc.update("INSERT INTO share_links(token, receipt_id) VALUES (?, ?)", minted, id)
+                shareToken = minted
+            } catch (_: org.springframework.dao.DataAccessException) {
+                // A concurrent mint won the UNIQUE race; its token is the valid one.
+                shareToken = jdbc.query("SELECT token FROM share_links WHERE receipt_id = ?", { rs, _ -> rs.getString(1) }, id).firstOrNull()
+            }
+        }
+        return row.copy(items = items, discountShares = discountShares, shareToken = shareToken)
+    }
+
+    fun receiptIdForShareToken(token: String): String? = jdbc.query("SELECT receipt_id FROM share_links WHERE token = ?", { rs, _ -> rs.getString(1) }, token).firstOrNull()
+
+    /** Every confirmed or paid receipt gets a share link, even the ones confirmed before
+     * the feature existed, so the copy-link button always leads to a page that opens. */
+    @jakarta.annotation.PostConstruct
+    fun mintMissingShareTokens() {
+        val missing = jdbc.query("SELECT id FROM receipts WHERE status <> 'DRAFT' AND id NOT IN (SELECT receipt_id FROM share_links)", { rs, _ -> rs.getString(1) })
+        if (missing.isNotEmpty()) {
+            log.info("Minting {} missing share link(s) for confirmed or paid receipts", missing.size)
+            missing.forEach { jdbc.update("INSERT OR IGNORE INTO share_links(token, receipt_id) VALUES (?, ?)", UUID.randomUUID().toString(), it) }
+        }
     }
 
     fun file(id: String): Pair<String, String>? = jdbc.query("SELECT stored_name, media_type FROM receipts WHERE id = ?", { rs, _ ->

@@ -106,6 +106,18 @@ object SplitCalculator {
         return GroupBalances(accounts, transfers)
     }
 
+    // What each member actually pays for a single item under its own split rules, the
+    // same way [charges] treats it; used by the public share view to label item shares.
+    fun itemCharges(item: ReceiptItem): Map<String, Long> {
+        val splitBase = if (item.discountMode == DiscountMode.FINAL) item.amount else item.amount - item.discount
+        return when (item.mode) {
+            SplitMode.AMOUNT -> item.shares.associate { it.memberId to it.value }
+            SplitMode.PERCENT -> prorate(splitBase, item.shares.associate { it.memberId to it.value })
+        }
+    }
+
+    fun percentBp(amount: Long, total: Long): Long = if (total <= 0) 0 else (amount * 10_000 + total / 2) / total
+
     private fun validAmount(amount: Long) {
         require(amount in 0..MAX_AMOUNT) { "Amounts must be between 0 and $MAX_AMOUNT minor units" }
     }
