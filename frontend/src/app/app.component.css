@@ -6,7 +6,7 @@
 .brand-mark { display: flex; justify-content: center; align-items: center; width: 37px; height: 37px; background: #196f59; border-radius: 10px; color: #fff; font-size: 17px; }
 .brand-dot { color: #e3aa70; }
 .auth-layout { min-height: 100vh; min-height: 100dvh; display: grid; grid-template-columns: minmax(410px, 47%) 1fr; background: var(--surface); }
-.auth-theme-toggle { position: fixed; top: calc(var(--safe-top) + 22px); right: 22px; z-index: 10; background: var(--surface); border: 1px solid var(--border); }
+.auth-theme-toggle { position: fixed; top: calc(var(--safe-top) + 22px); right: 22px; z-index: 10; }
 .auth-story { position: relative; overflow: hidden; background: #115e4d; color: #fff; }
 .auth-story::before { position: absolute; content: ''; border: 1px solid rgba(255, 255, 255, .11); width: 850px; height: 850px; border-radius: 50%; top: 20%; left: 28%; pointer-events: none; }
 .auth-story::after { position: absolute; content: ''; border: 1px solid rgba(255, 255, 255, .11); width: 630px; height: 630px; border-radius: 50%; top: 33%; left: 45%; pointer-events: none; }

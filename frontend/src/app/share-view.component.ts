@@ -6,6 +6,7 @@ import { TagModule } from 'primeng/tag';
 import { ApiService } from './api.service';
 import { SharedReceipt } from './models';
 import { formatMoney } from './money';
+import { ThemeToggleComponent } from './theme-toggle.component';
 
 type ShareTab = 'items' | 'people';
 
@@ -17,7 +18,7 @@ function shareTokenFromLocation(): string | null {
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [CommonModule, ButtonModule, ProgressSpinnerModule, TagModule],
+  imports: [CommonModule, ButtonModule, ProgressSpinnerModule, TagModule, ThemeToggleComponent],
   templateUrl: './share-view.component.html',
   styleUrls: ['./share-view.component.css']
 })

@@ -16,6 +16,7 @@ import { ApiService } from './api.service';
 import { Balances, Group, Member, Receipt } from './models';
 import { formatMoney, memberName } from './money';
 import { ReceiptEditorComponent } from './receipt-editor.component';
+import { ThemeToggleComponent } from './theme-toggle.component';
 
 type GroupTab = 'receipts' | 'balances' | 'members';
 
@@ -23,7 +24,7 @@ type GroupTab = 'receipts' | 'balances' | 'members';
   selector: 'app-root',
   standalone: true,
   imports: [CommonModule, FormsModule, ButtonModule, ConfirmDialogModule, ContextMenuModule, DialogModule,
-    InputTextModule, ProgressSpinnerModule, TagModule, ToastModule, ReceiptEditorComponent],
+    InputTextModule, ProgressSpinnerModule, TagModule, ToastModule, ReceiptEditorComponent, ThemeToggleComponent],
   providers: [ConfirmationService],
   templateUrl: './app.component.html',
   styleUrls: ['./app.component.css']
@@ -86,7 +87,6 @@ export class AppComponent implements OnInit {
   mobileNavOpen = false;
   showScrollTop = false;
   showScrollBottom = false;
-  theme: 'light' | 'dark' = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
 
   readonly formatMoney = formatMoney;
 
@@ -117,14 +117,6 @@ export class AppComponent implements OnInit {
 
   scrollToTop(): void { window.scrollTo({ top: 0, behavior: 'smooth' }); }
   scrollToBottom(): void { window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' }); }
-
-  toggleTheme(): void {
-    this.theme = this.theme === 'dark' ? 'light' : 'dark';
-    localStorage.setItem('receipt-share-theme', this.theme);
-    document.documentElement.setAttribute('data-theme', this.theme);
-    const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', this.theme === 'dark' ? '#0e1512' : '#f9faf8');
-  }
 
   checkSession(): void {
     this.authLoading = true;

@@ -26,9 +26,9 @@
   --ink: #23332f;
   --text: #2f4037;
   --text-soft: #45574d;
-  --muted: #7d8985;
-  --muted-soft: #9aa59b;
-  --muted-faint: #b5bdb7;
+  --muted: #5b6b64;
+  --muted-soft: #66756e;
+  --muted-faint: #697871;
   --border: #e6ebe7;
   --border-strong: #dfe7e1;
   --border-soft: #f0f2ef;
@@ -40,7 +40,7 @@
   --shadow-float: 0 24px 80px rgba(22, 46, 36, .18);
   --focus: #69ab94;
   --positive: #1a7255;
-  --negative: #b16d4e;
+  --negative: #9d5738;
   --danger: #b5534d;
   --danger-ink: #963c35;
   --danger-soft: #fff0ee;
@@ -49,13 +49,13 @@
   --info-bg: #eaf2f5;
   --info-ink: #396274;
   --chip-green-bg: #e8f5ed;
-  --chip-green-ink: #2e896c;
+  --chip-green-ink: #1e7a5c;
   --chip-peach-bg: #fff1e1;
-  --chip-peach-ink: #b9844c;
+  --chip-peach-ink: #916228;
   --chip-purple-bg: #f0ebf7;
-  --chip-purple-ink: #8472a5;
+  --chip-purple-ink: #6b598e;
   --chip-teal-bg: #e3eff0;
-  --chip-teal-ink: #54868c;
+  --chip-teal-ink: #3d6d73;
   --tag-warning-bg: #fff3df;
   --tag-warning-ink: #8c6230;
   --tag-success-bg: #e6f5eb;
@@ -83,7 +83,7 @@
   --text-soft: #b6c6bd;
   --muted: #96a79e;
   --muted-soft: #84978d;
-  --muted-faint: #657870;
+  --muted-faint: #7b8e85;
   --border: #2d3d36;
   --border-strong: #3a4c43;
   --border-soft: #253229;
@@ -130,6 +130,10 @@ button:disabled { cursor: not-allowed; }
 h1, h2, h3, p { margin-top: 0; }
 h1, h2, h3 { font-family: Manrope, 'DM Sans', sans-serif; letter-spacing: -.045em; }
 :focus-visible { outline: 3px solid var(--focus) !important; outline-offset: 2px; }
+::selection { background: var(--brand-soft-strong); color: var(--ink); }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}
 
 .p-button { background: var(--brand); border-color: var(--brand); color: var(--on-brand); font-family: 'DM Sans', Arial, sans-serif; font-weight: 700; box-shadow: none; border-radius: 9px; }
 .p-button .p-button-icon { color: inherit; }

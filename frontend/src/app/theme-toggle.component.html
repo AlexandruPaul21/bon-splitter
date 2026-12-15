@@ -1,0 +1,14 @@
+<div class="theme-toggle-wrap">
+  <button type="button" class="icon-button theme-trigger" [class.card]="appearance === 'card'" [attr.aria-label]="triggerLabel"
+    [attr.title]="triggerLabel" aria-haspopup="menu" [attr.aria-expanded]="open" (click)="toggle()">
+    <i [class]="triggerIcon"></i>
+  </button>
+  <div class="theme-menu" role="menu" aria-label="Theme" *ngIf="open">
+    <button type="button" role="menuitemradio" *ngFor="let option of options" class="theme-option"
+      [attr.aria-checked]="theme.preference() === option.value" (click)="select(option)">
+      <i [class]="option.icon"></i>
+      <span class="theme-option-copy"><strong>{{ option.label }}</strong><small>{{ option.hint }}</small></span>
+      <i class="pi pi-check theme-option-check" *ngIf="theme.preference() === option.value"></i>
+    </button>
+  </div>
+</div>
