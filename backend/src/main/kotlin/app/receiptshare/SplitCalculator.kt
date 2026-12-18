@@ -118,6 +118,13 @@ object SplitCalculator {
 
     fun percentBp(amount: Long, total: Long): Long = if (total <= 0) 0 else (amount * 10_000 + total / 2) / total
 
+    /** Splits [amount] across [weights] by largest remainder (member ID breaks ties). When every
+     * weight is zero the amount is shared equally instead, so it is always distributed in full. */
+    fun allocate(amount: Long, weights: Map<String, Long>): Map<String, Long> {
+        val positive = weights.filterValues { it > 0 }
+        return if (positive.isNotEmpty()) prorate(amount, positive) else prorate(amount, weights.mapValues { 1L })
+    }
+
     private fun validAmount(amount: Long) {
         require(amount in 0..MAX_AMOUNT) { "Amounts must be between 0 and $MAX_AMOUNT minor units" }
     }

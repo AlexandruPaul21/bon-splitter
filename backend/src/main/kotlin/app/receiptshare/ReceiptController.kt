@@ -29,6 +29,7 @@ class ReceiptController(
     private val log = org.slf4j.LoggerFactory.getLogger(javaClass)
 
     data class GroupInput(val name: String, val currency: String)
+    data class GroupRenameInput(val name: String)
     data class MemberInput(val name: String)
 
     @GetMapping("/groups")
@@ -36,6 +37,9 @@ class ReceiptController(
 
     @PostMapping("/groups")
     fun group(@RequestBody input: GroupInput): Group = repository.createGroup(input.name, input.currency)
+
+    @PutMapping("/groups/{groupId}")
+    fun renameGroup(@PathVariable groupId: String, @RequestBody input: GroupRenameInput): Group = repository.renameGroup(groupId, input.name)
 
     @PostMapping("/groups/{groupId}/members")
     fun member(@PathVariable groupId: String, @RequestBody input: MemberInput): Group = repository.addMember(groupId, input.name)

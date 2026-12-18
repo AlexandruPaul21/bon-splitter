@@ -11,13 +11,13 @@
     <div>
       <p class="eyebrow">{{ group.name }} / Receipt</p>
       <h2>{{ isDraft ? 'Review your receipt' : (receipt.store || 'Receipt') }}</h2>
-      <p class="muted">{{ isReadOnly ? 'This receipt is paid and settled. It no longer affects the group balances.' : (isDraft ? 'Check the details, assign each item, then save or confirm.' : 'You can still adjust this confirmed receipt; balances update when you save.') }}</p>
+      <p class="muted">{{ isReadOnly ? 'This receipt is paid and settled. It no longer affects the group balances.' : (isDraft ? 'Check the details, assign each item, then confirm when everything looks right — everything else saves itself.' : 'You can still adjust this confirmed receipt; balances update as you edit.') }}</p>
     </div>
     <span class="receipt-id">#{{ receipt.id.slice(0, 8) }}</span>
   </div>
 
   <div *ngIf="receipt.extractionNote" class="info-banner" role="note"><i class="pi pi-info-circle"></i><span>{{ receipt.extractionNote }}</span></div>
-  <div *ngIf="!isDraft" class="info-banner success-banner" role="note"><i class="pi pi-check-circle"></i><span>{{ isReadOnly ? 'This receipt is marked as paid and no longer affects the group balances.' : 'Confirmed receipts can still be edited; balances recalculate when you save.' }}</span></div>
+  <div *ngIf="!isDraft" class="info-banner success-banner" role="note"><i class="pi pi-check-circle"></i><span>{{ isReadOnly ? 'This receipt is marked as paid and no longer affects the group balances.' : 'Confirmed receipts can still be edited; balances recalculate as you edit.' }}</span></div>
   <div *ngIf="error" class="error-banner" role="alert"><i class="pi pi-exclamation-circle"></i>{{ error }}</div>
 
   <div class="editor-grid">
@@ -100,15 +100,14 @@
           <div class="field summary-row"><label for="summary-tip">Tip</label><div class="money-control"><span>{{ group.currency }}</span><input id="summary-tip" pInputText inputmode="decimal" [(ngModel)]="tip" [disabled]="isReadOnly || busy" (ngModelChange)="recalculateTotal()" /></div></div>
           <div class="field summary-row total-row"><label for="summary-total">Total</label><div class="money-control"><span>{{ group.currency }}</span><input id="summary-total" pInputText inputmode="decimal" [(ngModel)]="total" [disabled]="isReadOnly || busy" /></div></div>
         </div>
-        <p class="summary-note"><i class="pi pi-info-circle"></i> {{ 'Item prices are the initial printed prices; the price actually split is always the actual price. A discount either lowers that actual price for the item\'s people, or — split at the end — is shared equally by everyone on the receipt. The whole-receipt discount lowers the Total. ' + (isDraft ? 'Check the amounts against your receipt before confirming.' : 'Balances update when you save changes.') }}</p>
+        <p class="summary-note"><i class="pi pi-info-circle"></i> {{ 'Item prices are the initial printed prices; the price actually split is always the actual price. A discount either lowers that actual price for the item\'s people, or — split at the end — is shared equally by everyone on the receipt. The whole-receipt discount lowers the Total. ' + (isDraft ? 'Check the amounts against your receipt before confirming.' : 'Balances update as you edit.') }}</p>
       </section>
       <section *ngIf="receipt.fileName" class="attachment-card"><div class="attachment-icon"><i class="pi pi-file"></i></div><div class="attachment-copy"><strong>Original receipt</strong><span [title]="receipt.fileName">{{ receipt.fileName }}</span></div><button type="button" class="icon-button" aria-label="Preview original receipt" (click)="openPreview()"><i class="pi pi-external-link"></i></button></section>
       <div *ngIf="!isReadOnly" class="action-card">
         <div *ngIf="attempted && validationErrors.length" class="validation-list" role="alert"><strong>Check before {{ isDraft ? 'confirming' : 'saving' }}</strong><ul><li *ngFor="let issue of validationErrors">{{ issue }}</li></ul></div>
-        <button *ngIf="isDraft" type="button" pButton label="Confirm receipt" icon="pi pi-check" class="primary-action" [loading]="busy" (click)="save(true)"></button>
-        <button *ngIf="!isDraft" type="button" pButton label="Save changes" icon="pi pi-save" class="primary-action" [loading]="busy" (click)="save()"></button>
-        <button *ngIf="isDraft" type="button" pButton label="Save as draft" class="p-button-outlined secondary-action" [disabled]="busy" (click)="save()"></button>
-        <p class="action-hint">{{ isDraft ? 'Drafts can be unfinished. Only confirmed receipts affect balances.' : 'Changes update the group balances immediately.' }}</p>
+        <button *ngIf="isDraft" type="button" pButton label="Confirm receipt" icon="pi pi-check" class="primary-action" [loading]="busy" [disabled]="autoSaving" (click)="save(true)"></button>
+        <p class="action-hint autosave-hint"><i [class]="saveHintIcon"></i> {{ saveHint }}</p>
+        <p *ngIf="isDraft" class="action-hint">Drafts can be unfinished. Only confirmed receipts affect balances.</p>
       </div>
     </aside>
   </div>

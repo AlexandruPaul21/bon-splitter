@@ -268,6 +268,19 @@ class SplitCalculatorTest {
         assertEquals(1_700L, charges.values.sum())
     }
 
+    @Test
+    fun `allocate splits proportionally then conserves the whole amount`() {
+        assertEquals(mapOf("a" to 50L, "b" to 50L), SplitCalculator.allocate(100, mapOf("a" to 1L, "b" to 1L)))
+        assertEquals(mapOf("a" to 8L, "b" to 2L), SplitCalculator.allocate(10, mapOf("a" to 3L, "b" to 1L)))
+        assertEquals(mapOf("b" to 10L), SplitCalculator.allocate(10, mapOf("a" to 0L, "b" to 5L)))
+    }
+
+    @Test
+    fun `allocate shares equally when every weight is zero`() {
+        assertEquals(mapOf("a" to 5L, "b" to 5L), SplitCalculator.allocate(10, mapOf("a" to 0L, "b" to 0L)))
+        assertEquals(mapOf("a" to 1L, "b" to 0L), SplitCalculator.allocate(1, mapOf("a" to 0L, "b" to 0L)))
+    }
+
     private fun example(
         status: ReceiptStatus = ReceiptStatus.CONFIRMED,
         items: List<ReceiptItem> = listOf(ReceiptItem("Dinner", 1_000, SplitMode.AMOUNT,

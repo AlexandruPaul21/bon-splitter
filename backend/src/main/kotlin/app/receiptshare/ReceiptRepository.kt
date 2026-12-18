@@ -31,6 +31,13 @@ class ReceiptRepository(private val jdbc: JdbcTemplate) {
         return group(id)
     }
 
+    fun renameGroup(id: String, name: String): Group {
+        group(id)
+        require(name.isNotBlank() && name.length <= 100) { "Group name must be 1–100 characters" }
+        jdbc.update("UPDATE groups SET name = ? WHERE id = ?", name.trim(), id)
+        return group(id)
+    }
+
     fun members(groupId: String): List<Member> = jdbc.query("SELECT id, name FROM members WHERE group_id = ? ORDER BY rowid", { rs, _ ->
         Member(rs.getString("id"), rs.getString("name"))
     }, groupId)
@@ -46,12 +53,92 @@ class ReceiptRepository(private val jdbc: JdbcTemplate) {
         return group(groupId)
     }
 
+    /**
+     * Removes a person from a group. They go straight if no receipt references them; receipts that
+     * are only drafts or confirmed are rebalanced around their removal (their item and whole-receipt
+     * discount shares are absorbed by the other participants, the way unchecking their box would).
+     * A person tied to a paid receipt, or who paid for a still-unsettled confirmed receipt, cannot be
+     * removed without first resolving that receipt.
+     */
+    @Transactional
     fun deleteMember(groupId: String, memberId: String) {
-        group(groupId)
-        if (jdbc.queryForObject("SELECT COUNT(*) FROM receipts WHERE group_id = ? AND payer_id = ?", Int::class.java, groupId, memberId) > 0 ||
-            jdbc.queryForObject("SELECT COUNT(*) FROM allocations a JOIN receipt_items i ON a.item_id = i.id JOIN receipts r ON i.receipt_id = r.id WHERE r.group_id = ? AND a.member_id = ?", Int::class.java, groupId, memberId) > 0
-        ) throw ResponseStatusException(HttpStatus.CONFLICT, "This person appears on a receipt; keep them in the group")
+        val group = group(groupId)
+        val currentMembers = group.members.map { it.id }
+        val related = jdbc.query(
+            """SELECT DISTINCT r.id, r.status FROM receipts r
+                WHERE r.group_id = ? AND (
+                    r.payer_id = ?
+                    OR EXISTS (SELECT 1 FROM receipt_items i JOIN allocations a ON a.item_id = i.id WHERE i.receipt_id = r.id AND a.member_id = ?)
+                    OR EXISTS (SELECT 1 FROM discount_shares ds WHERE ds.receipt_id = r.id AND ds.member_id = ?)
+                )""",
+            { rs, _ -> rs.getString("id") to ReceiptStatus.valueOf(rs.getString("status")) },
+            groupId, memberId, memberId, memberId
+        )
+        if (related.isEmpty()) {
+            if (jdbc.update("DELETE FROM members WHERE id = ? AND group_id = ?", memberId, groupId) == 0) notFound()
+            return
+        }
+        if (related.any { it.second == ReceiptStatus.PAID })
+            throw ResponseStatusException(HttpStatus.CONFLICT, "This person is on a paid receipt and can't be removed")
+        val confirmedPayer = jdbc.queryForObject(
+            "SELECT COUNT(*) FROM receipts WHERE group_id = ? AND payer_id = ? AND status = 'CONFIRMED'",
+            Int::class.java, groupId, memberId
+        )
+        if (confirmedPayer > 0)
+            throw ResponseStatusException(HttpStatus.CONFLICT, "This person paid for a confirmed receipt; reassign its payer before removing them")
+
+        for ((id, status) in related) {
+            if (status == ReceiptStatus.CONFIRMED) rebalanceConfirmedReceipt(id, memberId, currentMembers)
+            else stripDraft(id, memberId)
+        }
         if (jdbc.update("DELETE FROM members WHERE id = ? AND group_id = ?", memberId, groupId) == 0) notFound()
+    }
+
+    /** Removes the member from a confirmed receipt while keeping every item's shares and the manual
+     * whole-receipt discount split adding up exactly, so the receipt still reconciles and balances
+     * adapt the way they would if you unchecked the person on every item. */
+    private fun rebalanceConfirmedReceipt(receiptId: String, memberId: String, currentMembers: List<String>) {
+        val itemIds = jdbc.query(
+            "SELECT DISTINCT i.id FROM receipt_items i JOIN allocations a ON a.item_id = i.id WHERE i.receipt_id = ? AND a.member_id = ?",
+            { rs, _ -> rs.getString(1) }, receiptId, memberId
+        )
+        for (itemId in itemIds) {
+            val removed = jdbc.query("SELECT value FROM allocations WHERE item_id = ? AND member_id = ?", { rs, _ -> rs.getLong(1) }, itemId, memberId).firstOrNull() ?: 0L
+            val others = jdbc.query("SELECT member_id, value FROM allocations WHERE item_id = ? AND member_id <> ?", { rs, _ -> rs.getString(1) to rs.getLong(2) }, itemId, memberId)
+            if (others.isEmpty())
+                throw ResponseStatusException(HttpStatus.CONFLICT, "This person is the only participant on an item of a confirmed receipt; reassign that item first")
+            jdbc.update("DELETE FROM allocations WHERE item_id = ? AND member_id = ?", itemId, memberId)
+            addDeltas("UPDATE allocations SET value = value + ? WHERE item_id = ? AND member_id = ?", itemId, removed, others)
+        }
+        val discountRemoved = jdbc.query("SELECT value FROM discount_shares WHERE receipt_id = ? AND member_id = ?", { rs, _ -> rs.getLong(1) }, receiptId, memberId).firstOrNull()
+        if (discountRemoved != null) {
+            val others = jdbc.query("SELECT member_id, value FROM discount_shares WHERE receipt_id = ? AND member_id <> ?", { rs, _ -> rs.getString(1) to rs.getLong(2) }, receiptId, memberId)
+            jdbc.update("DELETE FROM discount_shares WHERE receipt_id = ? AND member_id = ?", receiptId, memberId)
+            if (others.isEmpty()) {
+                if (discountRemoved > 0) {
+                    val fallback = currentMembers.firstOrNull { it != memberId }
+                        ?: throw ResponseStatusException(HttpStatus.CONFLICT, "This person is the only one on the receipt; reassign it first")
+                    jdbc.update("INSERT INTO discount_shares(receipt_id, member_id, value) VALUES (?, ?, ?)", receiptId, fallback, discountRemoved)
+                }
+            } else {
+                addDeltas("UPDATE discount_shares SET value = value + ? WHERE receipt_id = ? AND member_id = ?", receiptId, discountRemoved, others)
+            }
+        }
+    }
+
+    private fun addDeltas(sql: String, scopedId: String, amount: Long, others: List<Pair<String, Long>>) {
+        if (amount <= 0L) return
+        SplitCalculator.allocate(amount, others.toMap()).forEach { (memberId, delta) ->
+            if (delta != 0L) jdbc.update(sql, delta, scopedId, memberId)
+        }
+    }
+
+    /** Drafts are unfinished and never reach the balances, so the member's rows are simply dropped
+     * (and their payer slot cleared) rather than rebalanced; the editor lets the user fix the draft. */
+    private fun stripDraft(receiptId: String, memberId: String) {
+        jdbc.update("DELETE FROM allocations WHERE item_id IN (SELECT id FROM receipt_items WHERE receipt_id = ?) AND member_id = ?", receiptId, memberId)
+        jdbc.update("DELETE FROM discount_shares WHERE receipt_id = ? AND member_id = ?", receiptId, memberId)
+        jdbc.update("UPDATE receipts SET payer_id = NULL WHERE id = ? AND payer_id = ?", receiptId, memberId)
     }
 
     fun receipts(groupId: String): List<Receipt> {

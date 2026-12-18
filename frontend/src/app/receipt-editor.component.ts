@@ -1,14 +1,14 @@
 import { CommonModule } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, EventEmitter, Input, OnChanges, OnDestroy, Output, SimpleChanges, inject } from '@angular/core';
-import { FormsModule } from '@angular/forms';
+import { AfterViewInit, Component, EventEmitter, Input, OnChanges, OnDestroy, Output, QueryList, SimpleChanges, ViewChildren, inject } from '@angular/core';
+import { FormsModule, NgModel } from '@angular/forms';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { ButtonModule } from 'primeng/button';
 import { DialogModule } from 'primeng/dialog';
 import { InputTextModule } from 'primeng/inputtext';
 import { ProgressSpinnerModule } from 'primeng/progressspinner';
 import { TagModule } from 'primeng/tag';
-import { finalize, of, switchMap } from 'rxjs';
+import { Subscription, finalize, of, switchMap } from 'rxjs';
 import { ApiService } from './api.service';
 import { DiscountMode, Group, Receipt, ReceiptDiscountMode, ReceiptItem, ReceiptUpdate, ShareMode } from './models';
 import { allocateRemaining, equalShares, formatMoney, moneyInput, normalizeDecimal, parseMoney, parsePercent, percentInput } from './money';
@@ -23,7 +23,7 @@ interface EditableItem { description: string; amount: string; mode: ShareMode; d
   templateUrl: './receipt-editor.component.html',
   styleUrls: ['./receipt-editor.component.css']
 })
-export class ReceiptEditorComponent implements OnChanges, OnDestroy {
+export class ReceiptEditorComponent implements OnChanges, OnDestroy, AfterViewInit {
   @Input({ required: true }) receipt!: Receipt;
   @Input({ required: true }) group!: Group;
   @Output() receiptChanged = new EventEmitter<Receipt>();
@@ -55,6 +55,17 @@ export class ReceiptEditorComponent implements OnChanges, OnDestroy {
   previewType: 'image' | 'pdf' | 'other' = 'other';
   private previewRequest = 0;
 
+  @ViewChildren(NgModel) private models!: QueryList<NgModel>;
+  autoSaving = false;
+  dirty = false;
+  private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private queuedAutoSave = false;
+  private pendingConfirmAfterSave = false;
+  private lastSelfSavedId: string | null = null;
+  private editVersion = 0;
+  private modelSubs: Subscription[] = [];
+  private static readonly AUTOSAVE_DELAY = 900;
+
   readonly parseMoney = parseMoney;
   readonly formatMoney = formatMoney;
   readonly moneyInput = moneyInput;
@@ -62,14 +73,75 @@ export class ReceiptEditorComponent implements OnChanges, OnDestroy {
   get isDraft(): boolean { return this.receipt.status === 'DRAFT'; }
   get isReadOnly(): boolean { return this.receipt.status === 'PAID'; }
 
+  get saveHint(): string {
+    if (this.busy) return 'Confirming your receipt…';
+    if (this.autoSaving) return 'Saving your changes…';
+    if (this.dirty) {
+      if (!this.isDraft && this.validationErrors.length) return 'Waiting for you to fix the highlighted issues — everything saves itself once it adds up.';
+      return 'You have fresh edits — they save themselves in a moment.';
+    }
+    return this.isDraft ? 'Every change saves itself. Confirm when everything looks right.'
+      : 'Every change saves itself and updates the balances.';
+  }
+
+  get saveHintIcon(): string {
+    if (this.busy || this.autoSaving) return 'pi pi-spin pi-spinner';
+    return this.dirty ? 'pi pi-clock' : 'pi pi-cloud-done';
+  }
+
   ngOnChanges(changes: SimpleChanges): void {
     if (changes['receipt'] || changes['group']) {
-      if (!this.pendingConfirm) this.hydrate();
+      if (!this.pendingConfirm && this.receipt.id !== this.lastSelfSavedId) this.hydrate();
       this.closePreview();
     }
   }
 
-  ngOnDestroy(): void { this.closePreview(); }
+  ngAfterViewInit(): void {
+    this.wireModels();
+    this.models.changes.subscribe(() => this.wireModels());
+  }
+
+  ngOnDestroy(): void {
+    for (const sub of this.modelSubs) sub.unsubscribe();
+    this.modelSubs = [];
+    this.cancelAutoSave();
+    if (this.dirty && !this.busy && !this.autoSaving && !this.pendingConfirm) this.autoSaveNow();
+    this.closePreview();
+  }
+
+  private wireModels(): void {
+    for (const sub of this.modelSubs) sub.unsubscribe();
+    this.modelSubs = this.models.reduce<Subscription[]>((subs, model) => {
+      const events = model.valueChanges;
+      if (events) subs.push(events.subscribe(() => this.markDirty()));
+      return subs;
+    }, []);
+  }
+
+  markDirty(): void {
+    if (this.isReadOnly || this.busy || this.pendingConfirm) return;
+    this.editVersion++;
+    this.dirty = true;
+    this.scheduleAutoSave();
+  }
+
+  private scheduleAutoSave(delay = ReceiptEditorComponent.AUTOSAVE_DELAY): void {
+    this.cancelAutoSave();
+    this.saveTimer = setTimeout(() => this.autoSaveNow(), delay);
+  }
+
+  private cancelAutoSave(): void {
+    if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = null; }
+  }
+
+  private autoSaveNow(): void {
+    this.saveTimer = null;
+    if (this.busy || this.isReadOnly || this.pendingConfirm || !this.dirty) return;
+    if (this.autoSaving) { this.queuedAutoSave = true; return; }
+    if (!this.isDraft && this.validationErrors.length) return;
+    if (!this.buildPayload()) return;
+    this.persist(false, true);
+  }
 
   private hydrate(): void {
     this.store = this.receipt.store ?? '';
@@ -208,6 +280,7 @@ export class ReceiptEditorComponent implements OnChanges, OnDestroy {
 
   addItem(): void {
     if (this.isReadOnly || this.busy) return;
+    this.markDirty();
     const shares = equalShares(this.group.members.map(member => member.id), 0, 'AMOUNT');
     this.items.push({ description: '', amount: '0.00', mode: 'AMOUNT', discount: '0.00', discountMode: 'PRICE', shares: shares.map(share => ({
       memberId: share.memberId, value: moneyInput(share.value), locked: false
@@ -216,6 +289,7 @@ export class ReceiptEditorComponent implements OnChanges, OnDestroy {
 
   removeItem(index: number): void {
     if (this.isReadOnly || this.busy) return;
+    this.markDirty();
     this.items.splice(index, 1);
     this.recalculateTotals();
   }
@@ -245,6 +319,7 @@ export class ReceiptEditorComponent implements OnChanges, OnDestroy {
 
   toggleMember(item: EditableItem, memberId: string): void {
     if (this.isReadOnly || this.busy) return;
+    this.markDirty();
     const included = this.isIncluded(item, memberId);
     item.shares = included ? item.shares.filter(share => share.memberId !== memberId) : [...item.shares, { memberId, value: '0.00', locked: false }];
     this.rebalanceShares(item);
@@ -254,6 +329,7 @@ export class ReceiptEditorComponent implements OnChanges, OnDestroy {
    * redistributed among the people who are still auto-assigned. */
   updateShareValue(item: EditableItem, memberId: string, value: string): void {
     if (this.isReadOnly || this.busy) return;
+    this.markDirty();
     const current = this.share(item, memberId);
     if (!current) return;
     current.value = value;
@@ -267,6 +343,7 @@ export class ReceiptEditorComponent implements OnChanges, OnDestroy {
   /** Returns one person's share to the auto pool so they absorb the remainder again. */
   unlockShare(item: EditableItem, memberId: string): void {
     if (this.isReadOnly || this.busy) return;
+    this.markDirty();
     const current = this.share(item, memberId);
     if (!current?.locked) return;
     current.locked = false;
@@ -275,6 +352,7 @@ export class ReceiptEditorComponent implements OnChanges, OnDestroy {
 
   changeMode(item: EditableItem, mode: ShareMode): void {
     if (this.isReadOnly || this.busy || item.mode === mode) return;
+    this.markDirty();
     item.mode = mode;
     this.splitEqually(item);
   }
@@ -282,6 +360,7 @@ export class ReceiptEditorComponent implements OnChanges, OnDestroy {
   /** Resets every share to the auto pool and splits the price equally again. */
   splitEqually(item: EditableItem): void {
     if (this.isReadOnly || this.busy) return;
+    this.markDirty();
     const ids = this.group.members.filter(member => this.isIncluded(item, member.id)).map(member => member.id);
     item.shares = equalShares(ids, this.splitPrice(item), item.mode).map(share => ({
       memberId: share.memberId,
@@ -292,6 +371,7 @@ export class ReceiptEditorComponent implements OnChanges, OnDestroy {
 
   setItemDiscountMode(item: EditableItem, mode: DiscountMode): void {
     if (this.isReadOnly || this.busy || item.discountMode === mode) return;
+    this.markDirty();
     item.discountMode = mode;
     this.rebalanceShares(item);
   }
@@ -340,6 +420,7 @@ export class ReceiptEditorComponent implements OnChanges, OnDestroy {
   /** Same fixed/auto semantics as the item shares, for the whole-receipt discount split. */
   updateDiscountShareValue(memberId: string, value: string): void {
     if (this.isReadOnly || this.busy) return;
+    this.markDirty();
     const current = this.discountShareFor(memberId);
     current.value = value;
     if (parseMoney(value) === null) return;
@@ -351,6 +432,7 @@ export class ReceiptEditorComponent implements OnChanges, OnDestroy {
 
   unlockDiscountShare(memberId: string): void {
     if (this.isReadOnly || this.busy) return;
+    this.markDirty();
     const current = this.discountShare(memberId);
     if (!current?.locked) return;
     current.locked = false;
@@ -373,6 +455,7 @@ export class ReceiptEditorComponent implements OnChanges, OnDestroy {
 
   setDiscountMode(mode: ReceiptDiscountMode): void {
     if (this.isReadOnly || this.busy || this.discountMode === mode) return;
+    this.markDirty();
     this.discountMode = mode;
     if (mode === 'MANUAL') this.ensureDiscountShares();
   }
@@ -389,6 +472,7 @@ export class ReceiptEditorComponent implements OnChanges, OnDestroy {
   /** Resets every discount share to the auto pool and splits the saving equally again. */
   splitDiscountEqually(): void {
     if (this.isReadOnly || this.busy || this.wholeDiscountCents <= 0) return;
+    this.markDirty();
     this.discountShares = equalShares(this.group.members.map(member => member.id), this.wholeDiscountCents, 'AMOUNT').map(share => ({
       memberId: share.memberId, value: moneyInput(share.value), locked: false
     }));
@@ -403,34 +487,24 @@ export class ReceiptEditorComponent implements OnChanges, OnDestroy {
 
   save(confirm = false): void {
     if (this.busy || this.isReadOnly) return;
+    if (this.autoSaving) { if (confirm) this.pendingConfirmAfterSave = true; return; }
+    this.cancelAutoSave();
     this.attempted = confirm || !this.isDraft;
     this.error = '';
     if ((confirm || !this.isDraft) && this.validationErrors.length) return;
+    this.persist(confirm, false);
+  }
+
+  private buildPayload(): ReceiptUpdate | null {
     // Drafts may be unfinished, but all values included in a PUT must still be valid integers.
     const monetaryInputs = [this.subtotal, this.wholeDiscount, this.tax, this.tip, this.total];
     if (monetaryInputs.some(value => parseMoney(value) === null)
       || this.discountShares.some(share => parseMoney(share.value) === null)
       || this.items.some(item => parseMoney(item.amount) === null || parseMoney(item.discount) === null
         || item.shares.some(share => (item.mode === 'PERCENT' ? parsePercent(share.value) : parseMoney(share.value)) === null))) {
-      this.error = 'Amounts must be non-negative numbers with at most two decimal places before saving.';
-      return;
+      return null;
     }
-    if (!confirm && this.date && !this.validDate(this.date)) {
-      this.error = 'Choose a valid receipt date, or leave the date blank for now.';
-      return;
-    }
-    if (!confirm && this.payerId && !this.group.members.some(member => member.id === this.payerId)) {
-      this.error = 'The selected payer is no longer in this group.';
-      return;
-    }
-    if (!confirm && this.items.some(item => {
-      const ids = item.shares.map(share => share.memberId);
-      return new Set(ids).size !== ids.length || ids.some(id => !this.group.members.some(member => member.id === id));
-    })) {
-      this.error = 'One of the assigned people is no longer in this group.';
-      return;
-    }
-    const payload: ReceiptUpdate = {
+    return {
       store: this.store.trim(), date: this.date || null,
       payerId: this.payerId || null,
       subtotal: parseMoney(this.subtotal)!, discount: this.discountSum,
@@ -444,7 +518,26 @@ export class ReceiptEditorComponent implements OnChanges, OnDestroy {
           value: item.mode === 'PERCENT' ? parsePercent(share.value)! : parseMoney(share.value)! }))
       }))
     };
-    this.busy = true;
+  }
+
+  private draftGuardMessage(): string | null {
+    if (this.date && !this.validDate(this.date)) return 'Choose a valid receipt date, or leave the date blank for now.';
+    if (this.payerId && !this.group.members.some(member => member.id === this.payerId)) return 'The selected payer is no longer in this group.';
+    if (this.items.some(item => {
+      const ids = item.shares.map(share => share.memberId);
+      return new Set(ids).size !== ids.length || ids.some(id => !this.group.members.some(member => member.id === id));
+    })) return 'One of the assigned people is no longer in this group.';
+    return null;
+  }
+
+  private persist(confirm: boolean, silent: boolean): void {
+    const payload = this.buildPayload();
+    if (!payload) { this.error = 'Amounts must be non-negative numbers with at most two decimal places before saving.'; return; }
+    const guard = this.draftGuardMessage();
+    if (guard) { this.error = guard; return; }
+    const version = this.editVersion;
+    this.busy = confirm;
+    this.autoSaving = !confirm;
     this.pendingConfirm = confirm;
     let saved: Receipt | null = null;
     const operation = this.api.updateReceipt(this.receipt.id, payload).pipe(
@@ -452,21 +545,29 @@ export class ReceiptEditorComponent implements OnChanges, OnDestroy {
         saved = receipt;
         return confirm ? this.api.confirmReceipt(receipt.id) : of(receipt);
       }),
-      finalize(() => { this.busy = false; this.pendingConfirm = false; })
+      finalize(() => { this.busy = false; this.autoSaving = false; this.pendingConfirm = false; })
     );
     operation.subscribe({
       next: receipt => {
+        if (version === this.editVersion) this.dirty = false;
+        this.lastSelfSavedId = receipt.id;
         this.receiptChanged.emit(receipt);
-        this.notice.emit({ severity: 'success', detail: confirm ? 'Receipt confirmed and included in balances.' : this.isDraft ? 'Draft saved.' : 'Receipt updated; balances were recalculated.' });
-        if (!confirm && receipt.status === 'DRAFT') this.close.emit();
+        if (!silent) this.notice.emit({ severity: 'success', detail: 'Receipt confirmed and included in balances.' });
+        this.afterSave();
       },
       error: (error: HttpErrorResponse) => {
-        if (saved) this.receiptChanged.emit(saved);
+        if (saved) { this.lastSelfSavedId = saved.id; this.receiptChanged.emit(saved); }
         const message = error.error?.message;
         this.error = typeof message === 'string' && message.length < 300
           ? message : (confirm && saved ? 'Draft saved, but confirmation failed. Please review and retry.' : 'Could not save this receipt. Please try again.');
+        this.afterSave();
       }
     });
+  }
+
+  private afterSave(): void {
+    if (this.queuedAutoSave) { this.queuedAutoSave = false; this.scheduleAutoSave(0); }
+    if (this.pendingConfirmAfterSave) { this.pendingConfirmAfterSave = false; this.save(true); }
   }
 
   openPreview(): void {

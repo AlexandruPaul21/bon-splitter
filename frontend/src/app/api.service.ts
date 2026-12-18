@@ -31,6 +31,10 @@ export class ApiService {
     return this.http.post<Group>('/api/groups', { name, currency }, { withCredentials: true });
   }
 
+  renameGroup(groupId: string, name: string): Observable<Group> {
+    return this.http.put<Group>(`/api/groups/${encodeURIComponent(groupId)}`, { name }, { withCredentials: true });
+  }
+
   addMember(groupId: string, name: string): Observable<Group> {
     return this.http.post<Group>(`/api/groups/${encodeURIComponent(groupId)}/members`, { name }, { withCredentials: true });
   }

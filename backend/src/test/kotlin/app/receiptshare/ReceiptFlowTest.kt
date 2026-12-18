@@ -16,6 +16,7 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import org.springframework.mock.web.MockHttpSession
 import org.springframework.test.context.DynamicPropertyRegistry
@@ -83,6 +84,29 @@ class ReceiptFlowTest @Autowired constructor(private val mvc: MockMvc, private v
         assertEquals(-500, tree["members"][1]["balance"].asInt())
         assertEquals(500, tree["settlements"][0]["amount"].asInt())
         mvc.perform(get("/api/receipts/$receiptId/file").session(session)).andExpect(status().isNotFound)
+    }
+
+    @Test
+    fun `groups can be renamed and invalid names are rejected`() {
+        val setup = mvc.perform(post("/api/auth/setup").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+            .content("""{"password":"long organizer password"}"""))
+            .andExpect(status().isOk).andReturn()
+        val session = setup.request.session as MockHttpSession
+        val group = mvc.perform(post("/api/groups").session(session).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+            .content("""{"name":"Home","currency":"EUR"}"""))
+            .andExpect(status().isOk).andReturn()
+        val groupId = json.readTree(group.response.contentAsString)["id"].asText()
+        mvc.perform(put("/api/groups/$groupId").session(session).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+            .content("""{"name":"Summer getaway"}"""))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.name").value("Summer getaway"))
+        mvc.perform(get("/api/groups").session(session))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$[0].name").value("Summer getaway"))
+        mvc.perform(put("/api/groups/$groupId").session(session).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+            .content("""{"name":"   "}""")).andExpect(status().isBadRequest)
+        mvc.perform(put("/api/groups/missing").session(session).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+            .content("""{"name":"Whatever"}""")).andExpect(status().isNotFound)
     }
 
     @Test
@@ -368,5 +392,112 @@ class ReceiptFlowTest @Autowired constructor(private val mvc: MockMvc, private v
         mvc.perform(get("/api/groups")).andExpect(status().isUnauthorized)
         mvc.perform(get("/api/groups/${scene.groupId}/receipts")).andExpect(status().isUnauthorized)
         mvc.perform(get("/api/share/$token")).andExpect(status().isOk)
+    }
+
+    private fun halfSplitEdit(scene: Scene, payerId: String) =
+        """{"store":"Market","date":"2026-11-04","subtotal":1000,"discount":0,"tax":0,"tip":0,"total":1000,"payerId":"$payerId",
+            "items":[{"description":"Coffee","amount":1000,"mode":"AMOUNT","shares":[{"memberId":"${scene.aliceId}","value":500},{"memberId":"${scene.bobId}","value":500}]}]}"""
+
+    private fun newDraft(scene: Scene): String {
+        val draft = mvc.perform(post("/api/groups/${scene.groupId}/receipts").session(scene.session).with(csrf()))
+            .andExpect(status().isOk).andReturn()
+        return json.readTree(draft.response.contentAsString)["id"].asText()
+    }
+
+    @Test
+    fun `a person who never appeared on a receipt is removed immediately`() {
+        val scene = scene()
+        val carol = mvc.perform(post("/api/groups/${scene.groupId}/members").session(scene.session).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+            .content("""{"name":"Carol"}""")).andExpect(status().isOk).andReturn()
+        val carolId = json.readTree(carol.response.contentAsString)["members"][2]["id"].asText()
+
+        mvc.perform(delete("/api/groups/${scene.groupId}/members/$carolId").session(scene.session).with(csrf()))
+            .andExpect(status().isOk)
+        val group = mvc.perform(get("/api/groups").session(scene.session)).andExpect(status().isOk).andReturn()
+        assertEquals(2, json.readTree(group.response.contentAsString)[0]["members"].size())
+        mvc.perform(delete("/api/groups/${scene.groupId}/members/$carolId").session(scene.session).with(csrf()))
+            .andExpect(status().isNotFound)
+    }
+
+    @Test
+    fun `removing a person from a confirmed receipt rebalances the remaining shares`() {
+        val scene = scene()
+        val receiptId = newDraft(scene)
+        mvc.perform(put("/api/receipts/$receiptId").session(scene.session).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+            .content(halfSplitEdit(scene, scene.aliceId))).andExpect(status().isOk)
+        mvc.perform(post("/api/receipts/$receiptId/confirm").session(scene.session).with(csrf())).andExpect(status().isOk)
+
+        mvc.perform(delete("/api/groups/${scene.groupId}/members/${scene.bobId}").session(scene.session).with(csrf()))
+            .andExpect(status().isOk)
+        val receipt = mvc.perform(get("/api/receipts/$receiptId").session(scene.session)).andExpect(status().isOk).andReturn()
+        val shares = json.readTree(receipt.response.contentAsString)["items"][0]["shares"]
+        assertEquals(1, shares.size())
+        assertEquals(scene.aliceId, shares[0]["memberId"].asText())
+        assertEquals(1000, shares[0]["value"].asInt())
+        val balances = mvc.perform(get("/api/groups/${scene.groupId}/balances").session(scene.session)).andExpect(status().isOk).andReturn()
+        val members = json.readTree(balances.response.contentAsString)["members"]
+        assertEquals(1, members.size())
+        assertEquals(0, members[0]["balance"].asInt(), "Alice fronted the money and now owes her own share, so she nets zero")
+    }
+
+    @Test
+    fun `removing a person from a draft drops them from the unfinished receipt`() {
+        val scene = scene()
+        val receiptId = newDraft(scene)
+        val edit = """{"store":"Market","date":"2026-11-04","subtotal":1000,"discount":0,"tax":0,"tip":0,"total":1000,"payerId":"${scene.aliceId}",
+            "items":[{"description":"Coffee","amount":600,"mode":"AMOUNT","shares":[{"memberId":"${scene.aliceId}","value":600}]},
+            {"description":"Cake","amount":400,"mode":"AMOUNT","shares":[{"memberId":"${scene.aliceId}","value":200},{"memberId":"${scene.bobId}","value":200}]}]}"""
+        mvc.perform(put("/api/receipts/$receiptId").session(scene.session).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+            .content(edit)).andExpect(status().isOk)
+
+        mvc.perform(delete("/api/groups/${scene.groupId}/members/${scene.bobId}").session(scene.session).with(csrf()))
+            .andExpect(status().isOk)
+        val receipt = mvc.perform(get("/api/receipts/$receiptId").session(scene.session)).andExpect(status().isOk).andReturn()
+        val tree = json.readTree(receipt.response.contentAsString)
+        assertEquals("DRAFT", tree["status"].asText())
+        val cakeShares = tree["items"][1]["shares"]
+        assertEquals(1, cakeShares.size())
+        assertEquals(scene.aliceId, cakeShares[0]["memberId"].asText())
+        val balances = mvc.perform(get("/api/groups/${scene.groupId}/balances").session(scene.session)).andExpect(status().isOk).andReturn()
+        assertEquals(1, json.readTree(balances.response.contentAsString)["members"].size(), "The removed person leaves the group and the balances")
+    }
+
+    @Test
+    fun `a confirmed receipt payer cannot be removed until the payer is reassigned`() {
+        val scene = scene()
+        val receiptId = newDraft(scene)
+        mvc.perform(put("/api/receipts/$receiptId").session(scene.session).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+            .content(halfSplitEdit(scene, scene.aliceId))).andExpect(status().isOk)
+        mvc.perform(post("/api/receipts/$receiptId/confirm").session(scene.session).with(csrf())).andExpect(status().isOk)
+
+        mvc.perform(delete("/api/groups/${scene.groupId}/members/${scene.aliceId}").session(scene.session).with(csrf()))
+            .andExpect(status().isConflict)
+        val group = mvc.perform(get("/api/groups").session(scene.session)).andExpect(status().isOk).andReturn()
+        assertEquals(2, json.readTree(group.response.contentAsString)[0]["members"].size())
+
+        mvc.perform(put("/api/receipts/$receiptId").session(scene.session).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+            .content(halfSplitEdit(scene, scene.bobId))).andExpect(status().isOk)
+        mvc.perform(delete("/api/groups/${scene.groupId}/members/${scene.aliceId}").session(scene.session).with(csrf()))
+            .andExpect(status().isOk)
+        val balances = mvc.perform(get("/api/groups/${scene.groupId}/balances").session(scene.session)).andExpect(status().isOk).andReturn()
+        val members = json.readTree(balances.response.contentAsString)["members"]
+        assertEquals(1, members.size())
+        assertEquals(scene.bobId, members[0]["memberId"].asText())
+        assertEquals(0, members[0]["balance"].asInt())
+    }
+
+    @Test
+    fun `a person on a paid receipt cannot be removed`() {
+        val scene = scene()
+        val receiptId = newDraft(scene)
+        mvc.perform(put("/api/receipts/$receiptId").session(scene.session).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+            .content(halfSplitEdit(scene, scene.aliceId))).andExpect(status().isOk)
+        mvc.perform(post("/api/receipts/$receiptId/confirm").session(scene.session).with(csrf())).andExpect(status().isOk)
+        mvc.perform(post("/api/groups/${scene.groupId}/receipts/paid").session(scene.session).with(csrf())).andExpect(status().isOk)
+
+        mvc.perform(delete("/api/groups/${scene.groupId}/members/${scene.bobId}").session(scene.session).with(csrf()))
+            .andExpect(status().isConflict)
+        mvc.perform(delete("/api/groups/${scene.groupId}/members/${scene.aliceId}").session(scene.session).with(csrf()))
+            .andExpect(status().isConflict)
     }
 }

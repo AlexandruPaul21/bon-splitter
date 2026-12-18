@@ -89,6 +89,7 @@
 .action-card { display: flex; flex-direction: column; gap: 10px; }
 .primary-action, .secondary-action { width: 100%; justify-content: center; font-size: 12px; }
 .action-hint { color: var(--muted-soft); font-size: 11px; line-height: 1.5; text-align: center; margin: 1px 0 0; }
+.autosave-hint i { margin-right: 5px; }
 .validation-list { padding: 15px; border-radius: 8px; background: var(--warn-bg); color: var(--warn-ink); font-size: 11px; line-height: 1.6; }
 .validation-list strong { font-size: 12px; }
 .validation-list ul { padding-left: 18px; margin: 5px 0 0; }

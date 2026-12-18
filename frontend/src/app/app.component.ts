@@ -15,6 +15,7 @@ import { finalize } from 'rxjs';
 import { ApiService } from './api.service';
 import { Balances, Group, Member, Receipt } from './models';
 import { formatMoney, memberName } from './money';
+import { classifyMember, MemberAccess, relatedReceiptCount } from './member-access';
 import { ReceiptEditorComponent } from './receipt-editor.component';
 import { ThemeToggleComponent } from './theme-toggle.component';
 
@@ -73,6 +74,9 @@ export class AppComponent implements OnInit {
   groupCurrency = 'USD';
   groupBusy = false;
   groupError = '';
+  renamingGroup = false;
+  groupNameDraft = '';
+  groupRenameBusy = false;
   memberNameInput = '';
   memberBusy = false;
   memberError = '';
@@ -91,6 +95,7 @@ export class AppComponent implements OnInit {
   showScrollBottom = false;
 
   readonly formatMoney = formatMoney;
+  readonly lockedTooltip = 'This person is on a paid receipt and cannot be removed.';
 
   get activeGroup(): Group | undefined { return this.groups.find(group => group.id === this.activeGroupId); }
   get selectedReceipt(): Receipt | undefined { return this.receipts.find(receipt => receipt.id === this.selectedReceiptId); }
@@ -108,6 +113,17 @@ export class AppComponent implements OnInit {
 
   @HostListener('window:scroll') onWindowScroll(): void { this.updateScrollButtons(); }
   @HostListener('window:resize') onWindowResize(): void { this.updateScrollButtons(); }
+  @HostListener('window:popstate', ['$event']) onPopState(event: PopStateEvent): void {
+    const id = (event.state as { receiptId?: string } | null)?.receiptId ?? null;
+    if (id === this.selectedReceiptId) return;
+    if (id && this.authenticated && this.receipts.some(receipt => receipt.id === id)) {
+      this.selectedReceiptId = id;
+      this.tab = 'receipts';
+      this.mobileNavOpen = false;
+    } else {
+      this.selectedReceiptId = null;
+    }
+  }
 
   updateScrollButtons(): void {
     if (!this.authenticated) { this.showScrollTop = false; this.showScrollBottom = false; return; }
@@ -162,7 +178,7 @@ export class AppComponent implements OnInit {
         this.authenticated = false;
         this.groups = [];
         this.activeGroupId = null;
-        this.selectedReceiptId = null;
+        this.closeReceipt();
         this.receipts = [];
         this.balances = null;
         this.mobileNavOpen = false;
@@ -191,7 +207,7 @@ export class AppComponent implements OnInit {
     this.activeGroupId = id;
     if (changed) {
       this.tab = 'receipts';
-      this.selectedReceiptId = null;
+      this.closeReceipt();
       this.receipts = [];
       this.balances = null;
     }
@@ -200,8 +216,23 @@ export class AppComponent implements OnInit {
     this.refreshBalances(id);
   }
 
-  showTab(tab: GroupTab): void {
+  openReceipt(id: string): void {
+    if (!id || this.selectedReceiptId === id) return;
+    const wasOpen = this.selectedReceiptId !== null;
+    this.selectedReceiptId = id;
+    this.tab = 'receipts';
+    this.mobileNavOpen = false;
+    if (wasOpen) history.replaceState({ receiptId: id }, '');
+    else history.pushState({ receiptId: id }, '');
+  }
+
+  closeReceipt(): void {
     this.selectedReceiptId = null;
+    if (history.state?.receiptId) history.back();
+  }
+
+  showTab(tab: GroupTab): void {
+    this.closeReceipt();
     this.tab = tab;
     this.mobileNavOpen = false;
     if (tab === 'balances' && this.activeGroupId) this.refreshBalances(this.activeGroupId);
@@ -258,6 +289,34 @@ export class AppComponent implements OnInit {
     });
   }
 
+  startGroupRename(): void {
+    const group = this.activeGroup;
+    if (!group) return;
+    this.groupNameDraft = group.name;
+    this.renamingGroup = true;
+  }
+
+  cancelGroupRename(): void {
+    this.renamingGroup = false;
+    this.groupNameDraft = '';
+  }
+
+  commitGroupRename(): void {
+    const group = this.activeGroup;
+    if (!group || !this.renamingGroup || this.groupRenameBusy) return;
+    const name = this.groupNameDraft.trim();
+    this.renamingGroup = false;
+    if (!name || name === group.name) return;
+    this.groupRenameBusy = true;
+    this.api.renameGroup(group.id, name).pipe(finalize(() => { this.groupRenameBusy = false; })).subscribe({
+      next: updated => {
+        this.groups = this.groups.map(item => item.id === updated.id ? updated : item);
+        this.showSuccess('Group renamed.');
+      },
+      error: error => this.showError(this.errorText(error, 'Could not rename the group.'))
+    });
+  }
+
   addMember(): void {
     const group = this.activeGroup;
     if (!group || this.memberBusy) return;
@@ -280,15 +339,23 @@ export class AppComponent implements OnInit {
     });
   }
 
+  memberAccess(member: Member): MemberAccess { return classifyMember(member, this.receipts); }
+
   askRemoveMember(member: Member): void {
     const group = this.activeGroup;
     if (!group || this.memberBusy) return;
+    const access = this.memberAccess(member);
+    if (access === 'locked') return;
+    const receiptsOn = relatedReceiptCount(member, this.receipts);
+    const message = access === 'free'
+      ? `Remove ${member.name} from ${group.name}? They haven't appeared on any receipt yet.`
+      : `${member.name} appears on ${receiptsOn === 1 ? 'a receipt' : receiptsOn + ' receipts'}. They'll be removed from the group and won't appear in the final balance — the other people's shares and balances are adjusted as if you'd removed them from every receipt.`;
     this.confirmation.confirm({
       header: 'Remove person?',
-      message: `Remove ${member.name} from ${group.name}? People linked to receipts may not be removable.`,
+      message,
       icon: 'pi pi-exclamation-triangle',
       acceptLabel: 'Remove person',
-      rejectLabel: 'Keep person',
+      rejectLabel: access === 'free' ? 'Cancel' : 'Keep person',
       acceptButtonStyleClass: 'p-button-danger',
       accept: () => this.removeMember(group.id, member.id)
     });
@@ -302,10 +369,11 @@ export class AppComponent implements OnInit {
         this.groups = this.groups.map(group => group.id === groupId ? {
           ...group, members: group.members.filter(member => member.id !== memberId)
         } : group);
+        this.refreshReceipts(groupId);
         this.refreshBalances(groupId);
         this.showSuccess('Person removed.');
       },
-      error: error => this.memberError = this.errorText(error, 'Cannot remove this person. They may be linked to a receipt.')
+      error: error => this.memberError = this.errorText(error, 'Cannot remove this person. They may be linked to a paid receipt.')
     });
   }
 
@@ -349,8 +417,7 @@ export class AppComponent implements OnInit {
       next: receipt => {
         if (this.activeGroupId === group.id) {
           this.receipts = [receipt, ...this.receipts.filter(item => item.id !== receipt.id)];
-          this.selectedReceiptId = receipt.id;
-          this.tab = 'receipts';
+          this.openReceipt(receipt.id);
         }
         this.uploadDialogOpen = false;
         this.selectedFile = null;
@@ -366,7 +433,7 @@ export class AppComponent implements OnInit {
     this.receipts = this.receipts.map(item => item.id === receipt.id ? receipt : item);
     if (receipt.status === 'CONFIRMED') {
       if (previous?.status === 'DRAFT') {
-        this.selectedReceiptId = null;
+        this.closeReceipt();
         this.showSuccess('Receipt confirmed. Use the share icon on its row to send everyone the link.');
       }
       this.refreshBalances(receipt.groupId);
@@ -438,7 +505,7 @@ export class AppComponent implements OnInit {
       next: () => {
         if (this.activeGroupId === receipt.groupId) {
           this.receipts = this.receipts.filter(item => item.id !== receipt.id);
-          if (this.selectedReceiptId === receipt.id) this.selectedReceiptId = null;
+          if (this.selectedReceiptId === receipt.id) this.closeReceipt();
         }
         this.refreshBalances(receipt.groupId);
         this.showSuccess('Receipt deleted.');
