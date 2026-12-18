@@ -84,6 +84,8 @@ export class AppComponent implements OnInit {
   aiMode = localStorage.getItem('receipt-share-ai-mode') === 'on';
   markPaidBusy = false;
   loggingOut = false;
+  shareLinkDialogOpen = false;
+  shareLinkValue = '';
   mobileNavOpen = false;
   showScrollTop = false;
   showScrollBottom = false;
@@ -374,10 +376,41 @@ export class AppComponent implements OnInit {
   copyShareLink(receipt: Receipt): void {
     if (!receipt.shareToken) return;
     const link = `${window.location.origin}/share/${encodeURIComponent(receipt.shareToken)}`;
-    navigator.clipboard?.writeText(link).then(
-      () => this.showSuccess('Share link copied — anyone with it can view this receipt.'),
-      () => this.showError('Could not reach the clipboard. Long-press the link to copy it manually.')
-    );
+    this.copyText(link).then(copied => {
+      if (copied) this.showSuccess('Share link copied — anyone with it can view this receipt.');
+      else { this.shareLinkValue = link; this.shareLinkDialogOpen = true; }
+    });
+  }
+
+  copyShareLinkValue(): void {
+    if (!this.shareLinkValue) return;
+    this.copyText(this.shareLinkValue).then(copied => {
+      if (copied) { this.shareLinkDialogOpen = false; this.showSuccess('Share link copied — anyone with it can view this receipt.'); }
+    });
+  }
+
+  /** navigator.clipboard only exists in secure contexts (HTTPS or localhost), so plain
+   * http:// hosts need the legacy selection copy, and a visible link as the last resort. */
+  private async copyText(text: string): Promise<boolean> {
+    if (window.isSecureContext && navigator.clipboard?.writeText) {
+      try { await navigator.clipboard.writeText(text); return true; } catch { /* fall through */ }
+    }
+    try {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.top = '0';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      area.setSelectionRange(0, text.length);
+      const copied = document.execCommand('copy');
+      area.remove();
+      return copied;
+    } catch {
+      return false;
+    }
   }
 
   onReceiptContextMenu(event: MouseEvent, receipt: Receipt): void {

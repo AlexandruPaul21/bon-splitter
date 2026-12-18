@@ -109,6 +109,27 @@ class AiExtractorTest {
     }
 
     @Test
+    fun `slow providers hit the clamped request timeout and fail with the configured reason`() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            exchange.requestBody.readBytes()
+            Thread.sleep(9_000)
+            val bytes = completionOf(receiptJson).toByteArray()
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        try {
+            val outcome = AiExtractor("http://localhost:${server.address.port}", "key", "model", 1)
+                .extract(AiExtractor.Input.Text("text"))
+            assertTrue(outcome is AiExtractor.Outcome.Failure)
+            assertTrue((outcome as AiExtractor.Outcome.Failure).reason.contains("timed out after 5s"), "got ${outcome.reason}")
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun `unparseable completions are retried once with a stricter prompt`() = withServer(200, completionOf("totally not json")) { request ->
         val outcome = AiExtractor("http://localhost:${request.port}", "key", "model", 15)
             .extract(AiExtractor.Input.Text("text"))
